@@ -2,7 +2,7 @@
 // Mirrors supabase/schema.sql rule for rule, so the preview behaves like the real app.
 (() => {
   const DAY = 864e5;
-  const KEY = 'wrapped-preview-v6';
+  const KEY = 'wrapped-preview-v8';
   const iso = (ms) => new Date(ms).toISOString();
   const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -11,17 +11,22 @@
     const users = [
       { id: 'u-cait', email: 'cait@example.com', display_name: 'Cait', birthday_month: 4, birthday_day: 9 },
       { id: 'u-mom', email: 'mom@example.com', display_name: 'Mom', birthday_month: 2, birthday_day: 18 },
-      { id: 'u-sis', email: 'sister@example.com', display_name: 'Sister', birthday_month: 7, birthday_day: 2 },
+      { id: 'u-sis', email: 'jenna@example.com', display_name: 'Jenna', birthday_month: 7, birthday_day: 2 },
+      // Husbands: on the app to see their wife's list; their own lists are kept for them
+      { id: 'u-tyler', email: 'tyler@example.com', display_name: 'Tyler', birthday_month: 6, birthday_day: 12, managers: [{ email: 'cait@example.com' }, { email: 'jenna@example.com', pending: true, added_by: 'u-cait' }] }, // linked: Cait helps keep it; Cait asked to add Jenna
+      { id: 'u-jamie', email: 'jamie@example.com', display_name: 'Jamie', birthday_month: 1, birthday_day: 25 },
       { id: 'u-step', email: 'stepmom@example.com', display_name: 'Stepmom', birthday_month: 10, birthday_day: 21 },
       { id: 'u-dad', email: 'dad@example.com', display_name: 'Dad', birthday_month: 8, birthday_day: 30 },
       // A list Cait keeps for someone not on the app
       { id: 'm-ellie', email: null, display_name: 'Ellie', birthday_month: 3, birthday_day: 14, managed_by: 'u-cait', managers: [], claim_email: null },
+      // Jenna keeps Jamie's list but hasn't linked it to his account yet
+      { id: 'm-jamie', email: null, display_name: 'Jamie', birthday_month: 1, birthday_day: 25, managed_by: 'u-sis', managers: [], claim_email: null },
     ];
     const shares = [
-      ['u-cait', 'mom'], ['u-cait', 'sister'], ['u-cait', 'stepmom'],
-      ['u-sis', 'cait'], ['u-sis', 'mom'], ['u-sis', 'stepmom'],
-      ['u-mom', 'cait'], ['u-mom', 'sister'],
-      ['u-step', 'cait'], ['u-step', 'sister'],
+      ['u-cait', 'mom'], ['u-cait', 'jenna'], ['u-cait', 'stepmom'], ['u-cait', 'tyler'],
+      ['u-sis', 'cait'], ['u-sis', 'mom'], ['u-sis', 'stepmom'], ['u-sis', 'jamie'],
+      ['u-mom', 'cait'], ['u-mom', 'jenna'],
+      ['u-step', 'cait'], ['u-step', 'jenna'],
       ['u-dad', 'cait'],   // Dad added Cait; Cait hasn't shared back yet
     ].map(([o, v], i) => ({ owner_id: o, viewer_email: `${v}@example.com`, created_at: iso(now - 90 * DAY + i) }));
     shares.push({ owner_id: 'u-cait', viewer_email: 'aunt@example.com', invite_name: 'Auntie Jo', invited_at: iso(now - 2 * DAY), created_at: iso(now - 2 * DAY) });
@@ -73,6 +78,13 @@
       e1: it('m-ellie', 'Wooden train set', 45, { created_by: 'u-cait' }),
       e2: it('m-ellie', 'Picture books', 20, { quantity: 3, notes: 'Anything by Jon Klassen', created_by: 'u-cait' }),
       e3: it('m-ellie', 'Rain boots', 35, { size: 'Toddler 8', variant: 'Yellow', created_by: 'u-cait' }),
+      y1: it('u-tyler', 'Merino base layer', 90, { size: 'L', created_by: 'u-cait' }),
+      y2: it('u-tyler', 'Bike repair stand', 160, { created_by: 'u-cait', favourite: true }),
+      y3: it('u-tyler', 'Hot sauce sampler', 35, { created_by: 'u-cait' }),
+      y4: gc('u-tyler', 'Steam', 'For games'),
+      j1: it('m-jamie', 'Golf balls (dozen)', 45, { variant: 'Pro V1', created_by: 'u-sis' }),
+      j2: it('m-jamie', 'Fleece quarter-zip', 80, { size: 'M', variant: 'Navy', created_by: 'u-sis' }),
+      j3: it('m-jamie', 'Coffee grinder', 120, { created_by: 'u-sis' }),
       // Added to Sister's list since Cait last looked -> "New"
       s6: it('u-sis', 'Linen apron', 48, { variant: 'Rust', created_at: iso(now - 2 * DAY) }),
       s7: it('u-sis', 'Houseplant (pothos)', 22, { created_at: iso(now - DAY) }),
@@ -91,6 +103,9 @@
       p('m1', 'u-cait', 1, 10),       // Mom removed it after Cait bought it -> flag
       p('t1', 'u-sis', 1, 60),
       p('e1', 'u-mom', 1, 40),        // Mom bought from Ellie's list: Cait (who keeps it) sees it's bought
+      p('y2', 'u-mom', 1, 29),        // Mom bought from Tyler's list: Cait sees it; Tyler doesn't
+      p('y3', 'u-sis', 1, 29),
+      p('j2', 'u-mom', 1, 29),        // Mom bought from Jamie's list: unlinked, so Jamie can still see it's bought
     ];
     // Cait last opened Sister's list 5 days ago
     const seen = [{ viewer_id: 'u-cait', owner_id: 'u-sis', seen_at: iso(now - 5 * DAY) }];
@@ -105,23 +120,34 @@
   const me = () => db.me;
   const user = (id) => db.users.find((u) => u.id === id);
   const myEmail = () => user(me())?.email;
-  const isManager = (list) => { const l = user(list); return !!(l?.managed_by && (l.managed_by === me() || (l.managers || []).some((m) => m.email === myEmail()))); };
-  const managerIds = (list) => { const l = user(list); return [l.managed_by, ...(l.managers || []).map((m) => db.users.find((u) => u.email === m.email)?.id)].filter(Boolean); };
+  // Managers ("keepers"): the creator of a managed list, its co-managers, or the helpers on a linked list
+  // (a real person's own list that others help keep). The person the list is for is never a manager.
+  // On a linked list, a new co-manager counts only once the person approves (pending: true until then).
+  const keepers = (l) => (l?.managers || []).filter((m) => !m.pending);
+  const isManager = (list) => { const l = user(list); return !!(l && list !== me() && (l.managed_by === me() || keepers(l).some((m) => m.email === myEmail()))); };
+  const hasKeepers = (list) => { const l = user(list); return !!(l?.managed_by || keepers(l).length); };
+  const managerIds = (list) => { const l = user(list); return [l.managed_by, ...keepers(l).map((m) => db.users.find((u) => u.email === m.email)?.id)].filter(Boolean); };
   const sharesTo = (owner, email) => db.shares.some((s) => s.owner_id === owner && s.viewer_email === email);
-  const canView = (owner) => sharesTo(owner, myEmail()) || isManager(owner)
-    || (!!user(owner)?.managed_by && managerIds(owner).some((m) => sharesTo(m, myEmail())));
+  const canView = (owner) => owner !== me() && !(user(owner)?.managed_by && user(owner).for_email === myEmail()) && (sharesTo(owner, myEmail()) || isManager(owner)
+    || (hasKeepers(owner) && managerIds(owner).some((m) => m !== owner && sharesTo(m, myEmail()))));
   const seenAt = (owner) => (db.seen || []).find((x) => x.viewer_id === me() && x.owner_id === owner)?.seen_at || iso(Date.now() - 7 * DAY);
   const isNew = (i) => !i.added_by && i.created_at > seenAt(i.owner_id) && i.created_by !== me();
+  // Link a managed list to the person's own account: their wishes move onto it, and everyone who kept
+  // the list stays on as a helper. Holder rules now apply to the person (no purchases, never who).
   const transfer = (list, to) => {
     const l = user(list); const target = user(to);
-    const emails = new Set([user(l.managed_by)?.email, ...(l.managers || []).map((m) => m.email),
-      ...db.shares.filter((s) => managerIds(list).includes(s.owner_id)).map((s) => s.viewer_email)]);
-    emails.forEach((e) => { if (e && e !== target.email && !sharesTo(to, e)) db.shares.push({ owner_id: to, viewer_email: e, created_at: iso(Date.now()) }); });
+    const helpers = [user(l.managed_by)?.email, ...keepers(l).map((m) => m.email)].filter((e) => e && e !== target.email);
+    target.managers = [...(target.managers || [])];
+    helpers.forEach((e) => { if (!target.managers.some((m) => m.email === e)) target.managers.push({ email: e }); });
     db.items.forEach((i) => { if (i.owner_id === list) i.owner_id = to; });
+    (db.seen || []).forEach((x) => { if (x.owner_id === list) x.owner_id = to; });
     target.display_name ||= l.display_name;
     if (!target.birthday_month) { target.birthday_month = l.birthday_month; target.birthday_day = l.birthday_day; }
+    if (!target.avatar_url && l.avatar_url) target.avatar_url = l.avatar_url;
     db.users = db.users.filter((u) => u.id !== list);
   };
+  const keptByName = (p) => (p.managed_by ? user(p.managed_by)?.display_name
+    : keepers(p).map((m) => db.users.find((u) => u.email === m.email)?.display_name).filter(Boolean)[0] || null);
   const item = (id) => db.items.find((i) => i.id === id);
   const now = () => Date.now();
   const sum = (arr) => arr.reduce((a, b) => a + b, 0);
@@ -155,7 +181,8 @@
         const live = db.items.filter((i) => i.owner_id === p.id && !i.added_by && active(i));
         return { owner_id: p.id, display_name: p.display_name, email: p.email, birthday_month: p.birthday_month, birthday_day: p.birthday_day,
           item_count: live.length, new_count: live.filter(isNew).length, managed: !!p.managed_by, i_manage: isManager(p.id),
-          managed_by_name: p.managed_by ? user(p.managed_by)?.display_name : null, shared_back: !!p.email && sharesTo(me(), p.email), share_back_dismissed: (db.dismissed || []).some((d) => d.user === me() && d.owner === p.id),
+          linked: !p.managed_by && keepers(p).length > 0, direct: sharesTo(p.id, myEmail()),
+          managed_by_name: keptByName(p), shared_back: !!p.email && (sharesTo(me(), p.email) || keepers(user(me())).some((m) => m.email === p.email)), share_back_dismissed: (db.dismissed || []).some((d) => d.user === me() && d.owner === p.id),
           hidden: (db.hidden || []).some((d) => d.user === me() && d.owner === p.id), avatar_url: p.avatar_url || null };
       })
       .sort((a, b) => (a.display_name || a.email).localeCompare(b.display_name || b.email)),
@@ -182,7 +209,7 @@
       return id;
     },
     update_managed_list: ({ p_list, p_name, p_month, p_day }) => {
-      if (!isManager(p_list)) fail("You don't manage this list");
+      if (!isManager(p_list) || !user(p_list).managed_by) fail("You don't manage this list");
       Object.assign(user(p_list), { display_name: p_name.trim(), birthday_month: p_month, birthday_day: p_day });
     },
     delete_managed_list: ({ p_list }) => {
@@ -192,28 +219,62 @@
       db.users = db.users.filter((u) => u.id !== p_list);
     },
     add_manager: ({ p_list, p_email }) => {
-      const l = user(p_list); if (l?.managed_by !== me()) fail('Only the person who created this list can add co-managers');
+      const l = user(p_list);
+      if (l?.managed_by ? l.managed_by !== me() : !isManager(p_list)) fail('Only the person who created this list can add co-managers');
       if (p_email === myEmail()) fail('You already manage it');
-      if (!l.managers.some((m) => m.email === p_email)) l.managers.push({ email: p_email });
+      if (l.email && p_email === l.email) fail(`That's ${l.display_name} — it's already their list`);
+      if (l.claim_email && p_email === l.claim_email) fail(`That's who the list is for — they can add wishes once they sign in`);
+      l.managers ||= [];
+      if (!l.managers.some((m) => m.email === p_email)) l.managers.push(l.managed_by ? { email: p_email } : { email: p_email, pending: true, added_by: me() });
     },
     remove_manager: ({ p_list, p_email }) => {
-      const l = user(p_list); if (l?.managed_by !== me()) fail('Only the person who created this list can change co-managers');
+      const l = user(p_list);
+      const self = p_email === myEmail();
+      // Managed list: its creator decides. Linked list: the person whose list it is decides; anyone can step away themselves.
+      if (l?.managed_by ? (l.managed_by !== me() && !self) : !(p_list === me() || (self && isManager(p_list))
+        || (() => { const m = l.managers.find((x) => x.email === p_email); return !!(m?.pending && m.added_by === me()); })())) fail("It's their list — only they can remove a co-manager");
       l.managers = l.managers.filter((m) => m.email !== p_email);
     },
     managed_list_info: ({ p_list }) => {
       if (!isManager(p_list)) fail("You don't manage this list");
       const l = user(p_list);
-      return [{ list_id: l.id, display_name: l.display_name, birthday_month: l.birthday_month, birthday_day: l.birthday_day, i_created: l.managed_by === me(),
-        creator_name: user(l.managed_by)?.display_name, claim_email: l.claim_email, avatar_url: l.avatar_url || null,
-        managers: l.managers.map((m) => { const u = db.users.find((x) => x.email === m.email); return { email: m.email, name: u?.display_name || null, joined: !!u }; }) }];
+      const mgr = (m) => { const u = db.users.find((x) => x.email === m.email); return { email: m.email, name: u?.display_name || null, joined: !!u, pending: !!m.pending }; };
+      return [{ list_id: l.id, display_name: l.display_name, birthday_month: l.birthday_month, birthday_day: l.birthday_day,
+        linked_email: l.managed_by ? null : l.email, for_email: l.for_email || null, link_state: l.link_state || null,
+        i_created: l.managed_by ? l.managed_by === me() : true,
+        creator_name: l.managed_by ? user(l.managed_by)?.display_name : null, claim_email: l.claim_email || null, avatar_url: l.avatar_url || null,
+        managers: (l.managers || []).map(mgr) }];
     },
-    hand_off_list: ({ p_list, p_email }) => {
-      const l = user(p_list); if (l?.managed_by !== me()) fail('Only the person who created this list can hand it over');
-      if (!p_email) { l.claim_email = null; return 'cancelled'; }
-      if (p_email === myEmail() || l.managers.some((m) => m.email === p_email)) fail("That's one of the list's managers — hand it to the person it's for");
-      const u = db.users.find((x) => x.email === p_email);
-      if (u) { transfer(p_list, u.id); return 'moved'; }
-      l.claim_email = p_email; return 'pending';
+    // Who helps keep my own list (shown on my Wishlist).
+    my_keepers: () => keepers(user(me())).map((m) => { const u = db.users.find((x) => x.email === m.email); return { email: m.email, name: u?.display_name || null, avatar_url: u?.avatar_url || null }; }),
+    // Things waiting on me: a list someone keeps for me that they'd like to link, or a new co-manager for my list.
+    my_requests: () => {
+      const nm = (id) => user(id)?.display_name || user(id)?.email;
+      const links = db.users.filter((l) => l.managed_by && l.for_email === myEmail() && l.link_state === 'pending').map((l) => ({
+        kind: 'link', list_id: l.id, from_name: nm(l.managed_by), item_count: db.items.filter((i) => i.owner_id === l.id && !i.added_by && active(i)).length }));
+      const helpers = (user(me())?.managers || []).filter((m) => m.pending).map((m) => ({
+        kind: 'helper', email: m.email, name: db.users.find((u) => u.email === m.email)?.display_name || m.email, from_name: nm(m.added_by) }));
+      return [...links, ...helpers];
+    },
+    answer_request: ({ p_kind, p_list, p_email, p_accept }) => {
+      if (p_kind === 'link') {
+        const l = user(p_list);
+        if (!l?.managed_by || l.for_email !== myEmail() || l.link_state !== 'pending') fail('That request is no longer open');
+        if (p_accept) { transfer(p_list, me()); return 'linked'; }
+        l.link_state = 'declined'; return 'declined';   // stays theirs, still hidden from me
+      }
+      const u = user(me()); const m = (u.managers || []).find((x) => x.email === p_email && x.pending);
+      if (!m) fail('That request is no longer open');
+      if (p_accept) delete m.pending; else u.managers = u.managers.filter((x) => x !== m);
+      return p_accept ? 'accepted' : 'declined';
+    },
+    link_list: ({ p_list, p_email }) => {
+      const l = user(p_list); if (l?.managed_by !== me()) fail('Only the person who created this list can link it');
+      if (!p_email) { l.for_email = null; l.link_state = null; return 'cancelled'; }
+      if (p_email === myEmail() || l.managers.some((m) => m.email === p_email)) fail("That's one of the list's managers — enter the email of the person it's for");
+      // Nothing moves until they accept. From now on they can't see this list as a shopper.
+      l.for_email = p_email; l.link_state = 'pending';
+      return db.users.some((x) => x.email === p_email) ? 'asked' : 'invited';
     },
     buy_item: ({ p_item, p_qty, p_reveal, p_amount, p_versions }) => {
       const i = item(p_item);
@@ -276,6 +337,8 @@
       const i = item(p_item);
       const mgr = i && i.owner_id !== me() && isManager(i.owner_id);
       if (!i || (i.owner_id !== me() && !mgr) || i.added_by || !active(i) || i.kind === 'gift_card') fail('Item not found');
+      // On a linked list the person clears gifts themselves after the reveal; a helper clearing early would give it away.
+      if (mgr && !user(i.owner_id).managed_by) fail('Item not found');
       const got = sum(purchasesOf(i.id).filter((p) => mgr || Date.parse(p.reveal_at) <= now()).map((p) => p.qty));
       if (got < cap(i)) fail("This item hasn't been fully received yet");
       i.cleared_at = iso(now());
@@ -296,7 +359,6 @@
       let u = db.users.find((x) => x.email === email);
       if (!u) {
         u = { id: 'u-' + uid(), email, display_name: null, birthday_month: null, birthday_day: null }; db.users.push(u);
-        db.users.filter((l) => l.claim_email === email).forEach((l) => transfer(l.id, u.id));
       }
       db.me = u.id; save(); renderBar(); authCb(session());
     },
@@ -318,7 +380,7 @@
       Object.assign(i, f); save();
     },
     async setAvatar(profileId, blob) {
-      if (profileId !== me() && !isManager(profileId)) fail("You can't change this photo");
+      if (profileId !== me() && !(isManager(profileId) && user(profileId).managed_by)) fail("You can't change this photo");
       const url = blob ? await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); }) : null;
       user(profileId).avatar_url = url; save(); return url;
     },

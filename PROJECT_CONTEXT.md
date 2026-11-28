@@ -2,7 +2,7 @@
 
 Read this first. It's written so any AI assistant (or person) can pick up this project cold: what it is, how it's built, how it ships, what's been decided and why, and how Cait likes to work. `README.md` is the step-by-step setup and troubleshooting guide; this file is the "why" and the map.
 
-Last updated: 2026-11-28 (app version 2026.11.28-9).
+Last updated: 2026-11-28 (app version 2026.11.28-10).
 
 ---
 
@@ -20,11 +20,12 @@ Last updated: 2026-11-28 (app version 2026.11.28-9).
 - The holder **never** sees a purchase before its reveal date, and **never** sees who bought it. Other viewers see that something is bought, never by whom.
 - This is enforced in the database (row-level security + security-definer functions), not just hidden in the UI.
 
-## 2. Features (as of 2026.11.28-9)
+## 2. Features (as of 2026.11.28-10)
 
 - **Wishlist:** items or gift cards; size; colour/version, or several versions with "I'd like all of these" vs "Any one is fine"; link; price or price range; quantity; notes; favourite star. Grouped into price bands (Under $30 / $30–$99 / $100–$199 / $200+ / Gift cards). **Received** box shows revealed gifts (including partial receipts) with Clear.
 - **People:** lists you can see, "Added you" share-back prompt (Share mine / No thanks), **New** tags on wishes added since your last visit (first visit: past 7 days), **+ Add** a person (invite by email or text), **Lists you keep**.
-- **Lists for someone else (managed lists):** for a child or a partner not on the app. Creator + chosen co-managers edit it; managers see what's bought (never by whom); anyone who can see a manager's list can see it; can be **handed over** to the person's own email (they then own it and surprises apply to them).
+- **Lists for someone else (managed lists):** for a child, or a partner who won't keep their own. Creator + chosen co-managers edit it; managers see what's bought (never by whom); anyone who can see a manager's list can see it.
+- **Linked lists ("Who's this list for?"):** a managed list can be linked to the person's own account. They must accept (request on their Wishlist); from the moment they're asked they can't see it as a shopper, even if they decline. Once accepted it becomes their Wishlist (holder rules: no purchases, never who); the keepers stay on as co-managers who edit and see what's bought, and viewers keep seeing it through them. The person approves any new co-manager and can remove anyone (Manage on Wishlist, or Settings › Sharing). Replaced "hand over" in 2026.11.28-10. Family use case: Cait and Jenna keep lists for their husbands Tyler and Jamie, who are on the app only to see their wife's list.
 - **Buying:** mark bought with reveal date, quantity, which version(s), price actually paid; uncheck/edit; off-list gifts (recorded so others don't double up; holder never sees them); gift cards can have multiple givers.
 - **Gifts tab:** everything you've bought, by person, with totals; flags when a holder removed something you'd bought.
 - **Settings:** profile (name, birthday, photo with drag/zoom crop), **Sharing** (everyone you're connected to, both directions: resend invite, share yours, stop sharing, hide their list, Remove = stop sharing + hide), appearance (system/light/dark), home-screen help.
@@ -81,7 +82,8 @@ Run against a local Postgres 16 (see README "For developers"):
 - **One-directional sharing by email**; invites can go before the person has an account.
 - **Sharing management lives in Settings; People is for lists** (plus + Add and the share-back prompt, because that's where people look). "No thanks" removes the prompt; it stays manageable in Settings.
 - **"Remove" hides the other person's list on your side** (reversible, they aren't told) rather than deleting their share to you. Revisit a true delete if Wrapped launches more widely.
-- **Managed lists:** creator + chosen co-managers; managers see purchases like any shopper; viewers inherit from managers; hand-off by email transfers ownership and keeps sharing.
+- **Managed lists:** creator + chosen co-managers; managers see purchases like any shopper; viewers inherit from managers.
+- **Linked lists over hand-off (2026.11.28-10):** the person a list is for gets holder rules automatically, rather than a per-co-manager "can see purchases" switch. A switch could be set wrong and spoil a surprise, and the person could already see the list through the keeper's list anyway. Consent both ways: the person accepts the link and approves new co-managers, so nobody can be signed up as someone's keeper without their OK. Removing a keeper is silent and cuts off people who only saw the list through them. Co-managers can't rename the person, change their photo, or clear gifts early (that would give the gift away). Data: `profiles.claim_email` + `link_state` (pending/declined) on the managed list; `list_managers.pending` / `added_by` for co-managers on a real person's list.
 - **Brevo** replaced Gmail SMTP for sign-in codes (Gmail timed out with HTTP 504 and messages never arrived).
 - **Invite function deployed by hand** (it rarely changes) instead of giving GitHub a Supabase access token that could manage the whole account.
 - **Version scheme** `YYYY.MM.DD-N`; the auto-refresh and What's new popup key off it.
@@ -114,6 +116,11 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
 - Never send email or messages on her behalf.
 
 ## 11. Ideas for later
+
+- **Joint lists and more than one list per person (parked 2026-11-28; Cait wants normal usage first).** Use case: Cait and Tyler's house wishlist (snow shovel etc.), currently in the Notes app, that neither wants on their personal list; more "special lists for things that pop up" (House, Baby, Cabin). Big architecture decision because today a list = a person (`profiles` row; items hang off `owner_id`). Open questions:
+  - **Gifts or a shared to-do list?** If family buys from it (housewarming, Christmas), both owners get holder rules (neither sees purchases) — the reverse of a linked list, and it can reuse that machinery (several holders, no helpers). If it's mostly for the two of them, they want "we bought it" visible between them, which is a separate concept from secret purchases. Possibly both, per list.
+  - **Several lists per person:** where they live in the app (Wishlist tab with list switcher? People?), who sees each one (inherit both owners' viewers, or choose per list), and how People, Gifts and New tags group them.
+  - **Likely data shape:** a list entity separate from a person (`lists` with `list_owners`), items keyed by list instead of person, with existing profiles migrated to one default list each. Touches every secrecy function and test.
 
 - True "remove" that deletes someone's share to you (see Decisions).
 - Update the GitHub Actions in `deploy.yml` to Node 24 versions (current ones run with a deprecation warning).

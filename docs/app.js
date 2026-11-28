@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 
 // Bump with tools/bump_version.py on every release. Must match docs/version.json.
-const APP_VERSION = '2026.11.28-9';
+const APP_VERSION = '2026.11.28-10';
 
 // ---------------------------------------------------------------------------
 // Data layer. All secrecy is enforced in the database; this just calls it.
@@ -122,6 +122,8 @@ const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
 const domain = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'link'; } };
 const errMsg = (e) => (e?.message || String(e)).replace(/^.*?exception:\s*/i, '');
 const firstName = (p) => (p?.display_name || p?.email || '').split(' ')[0];
+// Shared with me by the person themselves (not a list I only see because someone keeps it for them).
+const sharedDirect = (p) => !p.managed && p.direct !== false;
 const initial = (p) => esc((p?.display_name || p?.email || '?')[0].toUpperCase());
 const isGift = (i) => i.kind === 'gift_card';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -626,7 +628,7 @@ async function renderOnboarding(step = 1) {
   }
   // Step 4: share. Suggest sharing back with anyone who already shares with you.
   let people = [];
-  try { people = (await loadPeople()).filter((p) => !p.managed && !p.hidden); } catch { /* fine */ }
+  try { people = (await loadPeople()).filter((p) => sharedDirect(p) && !p.hidden); } catch { /* fine */ }
   const extra = [];
   const render = () => {
     const keepY = window.scrollY;
@@ -695,6 +697,10 @@ async function renderOnboarding(step = 1) {
 // (newest first) whenever a release has something people should know about.
 // ---------------------------------------------------------------------------
 const WHATS_NEW = [
+  { version: '2026.11.28-10', title: 'New in Wrapped', items: [
+    ['peach', 'mine', 'Link a list to its person', 'If someone you keep a list for is on Wrapped, link it to their account. They can add and edit wishes. You keep helping and still see what’s bought, and they never do.'],
+    ['sage', 'family', 'You decide who keeps your list', 'If someone keeps a list for you, you’ll be asked to accept it first. Anyone new who wants to help keep it needs your OK, and you can remove anyone from Manage on your Wishlist.'],
+  ] },
   { version: '2026.11.28-9', title: 'New in Wrapped', items: [
     ['sage', 'family', 'Easier sharing', 'Tap + Add in People to share your wishlist. They get an invite by email or text, and when someone adds you, you can share yours back in one tap.'],
     ['peach', 'mine', 'Lists for someone else', 'Keep a wishlist for a child, or anyone not on the app. Everyone who sees your list sees theirs too. Start one at the bottom of People.'],
@@ -742,7 +748,7 @@ const TAB_COL = { mine: 0, family: 1, gifts: 3, settings: 4 }; // column 2 is th
 const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>`;
 
 function renderShell() {
-  const tabLink = ([k, label]) => `<a href="#/${k}" data-tab="${k}">${svg(k)}<span>${label}</span>${k === 'gifts' || k === 'family' ? '<i class="dot-badge" hidden></i>' : ''}</a>`;
+  const tabLink = ([k, label]) => `<a href="#/${k}" data-tab="${k}">${svg(k)}<span>${label}</span>${k === 'gifts' || k === 'family' || k === 'mine' ? '<i class="dot-badge" hidden></i>' : ''}</a>`;
   $app.innerHTML = `
     <main id="view"></main>
     <nav class="tabbar"><div class="tabs"><i class="ind" aria-hidden="true"></i>
@@ -794,12 +800,14 @@ window.addEventListener('hashchange', () => route());
 
 async function refreshFlags() {
   try {
-    const [rows, people] = await Promise.all([api.rpc('my_purchases'), api.rpc('shared_with_me')]);
+    const [rows, people, reqs] = await Promise.all([api.rpc('my_purchases'), api.rpc('shared_with_me'), api.rpc('my_requests').catch(() => [])]);
+    const mb = document.querySelector('.tabbar [data-tab=mine] .dot-badge');
+    if (mb) { mb.hidden = !reqs.length; mb.title = `${reqs.length} waiting on you`; }
     const n = rows.filter((r) => r.item_removed && !r.removal_seen).length;
     const b = document.querySelector('.tabbar [data-tab=gifts] .dot-badge');
     if (b) { b.hidden = !n; b.title = `${n} to look at`; }
     // Someone shares with you but can't see yours (and you haven't said no thanks): a dot on People.
-    const back = people.filter((p) => !p.managed && !p.hidden && !p.shared_back && !p.share_back_dismissed).length;
+    const back = people.filter((p) => sharedDirect(p) && !p.hidden && !p.shared_back && !p.share_back_dismissed).length;
     const sb = document.querySelector('.tabbar [data-tab=family] .dot-badge');
     if (sb) { sb.hidden = !back; sb.title = `${back} ${back === 1 ? 'person shares' : 'people share'} with you but can't see your list`; }
     if (n && !state.flagToastShown && !location.hash.startsWith('#/gifts') && !state.whatsNew && !document.querySelector('.sheet-wrap')) {
@@ -911,8 +919,31 @@ function openItemSheet(item = null, prefill = {}, forPerson = null) {
   wireKindToggle(form);
 }
 
+// The people who help keep your own list: you decide who stays.
+function openMyKeepers(keepers) {
+  const form = openSheet('Who keeps your list', `
+    <p class="hint" style="margin-top:0">They can add and edit your wishes and see what's been bought (never by whom). Anyone who can see their lists can see yours.</p>
+    <div class="mgr-list">${keepers.map((k) => `
+      <div class="share-row"><div class="who">${avatar({ display_name: k.name, email: k.email, avatar_url: k.avatar_url }, k.email, 'sm')}
+        <div><div>${esc(k.name || k.email)}</div><div class="muted small">Helps keep it</div></div></div>
+        <button type="button" class="btn text danger" data-rmkeeper="${esc(k.email)}">Remove</button></div>`).join('')}</div>
+    <p class="hint">Removing someone isn't announced. People who only see your list through them won't see it anymore. Share your list with them in Settings if you want them to keep it.</p>`,
+  'Done', async () => {});
+  form.addEventListener('click', async (e) => {
+    const rm = e.target.closest('[data-rmkeeper]');
+    if (!rm) return;
+    const k = keepers.find((x) => x.email === rm.dataset.rmkeeper);
+    const n = firstName({ display_name: k.name, email: k.email });
+    if (await askConfirm(`Remove ${n}? ${n} won't be able to edit your list or see what's been bought from it.`, 'Remove', true)
+      && await guard(() => api.rpc('remove_manager', { p_list: state.session.user.id, p_email: k.email }), `${n} no longer helps keep your list`)) {
+      form.closest('.sheet-wrap').remove(); route();
+    }
+  });
+}
+
 async function renderMine(el) {
-  const [items, shares] = await Promise.all([api.rpc('owner_list'), api.rpc('my_shares')]);
+  const [items, shares, keepers, requests] = await Promise.all([api.rpc('owner_list'), api.rpc('my_shares'),
+    api.rpc('my_keepers').catch(() => []), api.rpc('my_requests').catch(() => [])]);
   state.cache = new Map(items.map((i) => [i.id, i]));
   const received = items.filter((i) => !isGift(i) && i.received_qty >= totalQty(i));
   const active = items.filter((i) => isGift(i) || i.received_qty < totalQty(i));
@@ -947,8 +978,26 @@ async function renderMine(el) {
   };
   el.innerHTML = `
     <header class="page-head"><div><h1>Wishlist</h1>
-      <div class="sub">${active.length} wish${active.length === 1 ? '' : 'es'} · ${shares.length ? `<a href="#/settings">shared with ${shares.length} ${shares.length === 1 ? 'person' : 'people'}</a>` : '<a href="#/settings">not shared yet</a>'}</div></div>
+      <div class="sub">${active.length} wish${active.length === 1 ? '' : 'es'} · ${shares.length ? `<a href="#/settings">shared with ${shares.length} ${shares.length === 1 ? 'person' : 'people'}</a>` : keepers.length ? `kept with ${esc(firstName({ display_name: keepers[0].name, email: keepers[0].email }))}${keepers.length > 1 ? ` +${keepers.length - 1}` : ''}` : '<a href="#/settings">not shared yet</a>'}</div></div>
       <button class="btn primary pill" data-add>+ Add</button></header>
+    ${keepers.length ? (() => {
+      const names = keepers.map((k) => esc(firstName({ display_name: k.name, email: k.email })));
+      const who = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+      return `<div class="nudge keep-note"><span><strong>${who}</strong> ${names.length > 1 ? 'help' : 'helps'} keep this list, so you might see wishes you didn't add. Anyone who can see ${names.length > 1 ? 'their lists' : `${names[0]}'s list`} can see yours. You still won't see what's been bought until it's revealed.</span>
+        <button class="btn" data-keepers>Manage</button></div>`;
+    })() : ''}
+    ${requests.length ? `
+      <section class="panel t-butter"><header class="ph"><h2>Waiting on you</h2><span class="count">${requests.length}</span></header>
+        <div class="rows">${requests.map((r) => r.kind === 'link' ? `
+          <div class="row req"><div class="rmain"><div class="rt">${esc(firstName({ display_name: r.from_name }))} keeps a list for you</div>
+            <div class="rs wrap">${r.item_count} wish${r.item_count === 1 ? '' : 'es'}. Accept to make it your Wishlist: ${esc(firstName({ display_name: r.from_name }))} keeps helping and still sees what's bought. You won't.</div></div>
+            <div class="req-acts"><button class="btn text muted-btn" data-req="link" data-list="${r.list_id}" data-ok="0">No thanks</button>
+            <button class="btn primary" data-req="link" data-list="${r.list_id}" data-ok="1">Accept</button></div></div>` : `
+          <div class="row req"><div class="rmain"><div class="rt">Let ${esc(firstName({ display_name: r.name }))} help keep your list?</div>
+            <div class="rs wrap">${esc(firstName({ display_name: r.from_name }))} asked. ${esc(firstName({ display_name: r.name }))} could add and edit your wishes and see what's been bought (never by whom), and anyone who can see ${esc(firstName({ display_name: r.name }))}'s list could see yours.</div></div>
+            <div class="req-acts"><button class="btn text muted-btn" data-req="helper" data-email="${esc(r.email)}" data-ok="0">No thanks</button>
+            <button class="btn primary" data-req="helper" data-email="${esc(r.email)}" data-ok="1">Accept</button></div></div>`).join('')}</div>
+      </section>` : ''}
     ${received.length || partialNew.length ? `
       <section class="panel t-rose">
         <header class="ph"><h2>Received</h2><span class="count">Clear once they're in hand</span></header>
@@ -963,6 +1012,18 @@ async function renderMine(el) {
 
   el.onclick = async (e) => {
     if (e.target.closest('[data-add]')) return openItemSheet();
+    if (e.target.closest('[data-keepers]')) return openMyKeepers(keepers);
+    const rq = e.target.closest('[data-req]');
+    if (rq) {
+      const r = rq.dataset.req === 'link' ? requests.find((x) => x.kind === 'link' && x.list_id === rq.dataset.list) : requests.find((x) => x.kind === 'helper' && x.email === rq.dataset.email);
+      const ok = rq.dataset.ok === '1';
+      const from = firstName({ display_name: r.from_name });
+      if (r.kind === 'link' && !ok && !(await askConfirm(`Say no thanks? ${from} keeps the list, and you still won't see it or what's been bought from it.`, 'No thanks'))) return;
+      const msg = r.kind === 'link' ? (ok ? `It's your Wishlist now. ${from} still helps keep it.` : 'Okay. You can still add your own wishes here.')
+        : ok ? `${firstName({ display_name: r.name })} can help keep your list now` : 'Okay';
+      if (await guard(() => api.rpc('answer_request', { p_kind: r.kind, p_list: r.list_id || null, p_email: r.email || null, p_accept: ok }), msg)) { refreshFlags(); route(); }
+      return;
+    }
     const f = e.target.closest('[data-fav]');
     if (f) {
       const item = state.cache.get(f.dataset.fav);
@@ -1046,21 +1107,23 @@ function openAddPerson(prefill = {}, onAdded = null) {
 
 // Everyone you're connected to, both directions, merged into one list (Settings › People).
 async function loadConnections() {
-  const [people, shares] = await Promise.all([loadPeople(), api.rpc('my_shares')]);
+  const [people, shares, keepers] = await Promise.all([loadPeople(), api.rpc('my_shares'), api.rpc('my_keepers').catch(() => [])]);
   const byEmail = new Map();
   for (const s of shares) byEmail.set(s.viewer_email, { email: s.viewer_email, name: s.display_name || s.invite_name, avatar_url: s.avatar_url,
     joined: s.joined, iShare: true, theyShare: s.shares_with_me, invited_at: s.invited_at });
-  for (const p of people.filter((x) => !x.managed && x.email)) {
+  for (const p of people.filter((x) => sharedDirect(x) && x.email)) {
     const c = byEmail.get(p.email) || { email: p.email, iShare: false };
     byEmail.set(p.email, { ...c, name: p.display_name || c.name, avatar_url: p.avatar_url, joined: true, theyShare: true, owner_id: p.owner_id, hidden: p.hidden });
   }
+  // People who help keep your list already see it (and what's bought), so there's nothing to share with them.
+  for (const k of keepers) { const c = byEmail.get(k.email); if (c) c.keeps = true; }
   // Lists kept by someone else that you've hidden: listed so you can bring them back.
-  for (const p of people.filter((x) => x.managed && !x.i_manage && x.hidden)) {
+  for (const p of people.filter((x) => !sharedDirect(x) && !x.i_manage && x.hidden)) {
     byEmail.set(`list:${p.owner_id}`, { email: `list:${p.owner_id}`, kept: true, name: p.display_name, avatar_url: p.avatar_url, joined: true, theyShare: true, owner_id: p.owner_id, hidden: true, keptBy: p.managed_by_name });
   }
   return [...byEmail.values()].sort((a, b) => (b.theyShare && !b.iShare) - (a.theyShare && !a.iShare) || (a.name || a.email).localeCompare(b.name || b.email));
 }
-const connStatus = (c) => (c.kept ? `Kept by ${firstName({ display_name: c.keptBy })} · hidden from your People`
+const connStatus = (c) => (c.keeps && !c.iShare ? 'Helps keep your list' : c.kept ? `Kept by ${firstName({ display_name: c.keptBy })} · hidden from your People`
   : !c.joined ? 'Invited · hasn’t signed in yet'
   : c.hidden ? (c.iShare ? 'Sees your list · theirs is hidden' : 'Their list is hidden')
   : c.iShare && c.theyShare ? 'You share with each other'
@@ -1075,12 +1138,13 @@ function openConnection(c) {
     <div class="conn-head">${avatar({ display_name: c.name, email: c.email, avatar_url: c.avatar_url }, c.owner_id || c.email, 'lg')}
       <div>${c.kept ? '' : `<div class="muted small">${esc(c.email)}</div>`}<div class="small">${esc(connStatus(c))}</div></div></div>
     <div class="conn-acts">
-      ${c.iShare || c.kept ? '' : `<button type="button" class="btn primary block" data-sharemine>Share my wishlist with ${first}</button>`}
+      ${c.iShare || c.kept || c.keeps ? '' : `<button type="button" class="btn primary block" data-sharemine>Share my wishlist with ${first}</button>`}
       ${c.iShare && !c.joined ? `<div class="split-btns"><button type="button" class="btn" data-reemail>Email invite again</button><button type="button" class="btn" data-retext>Text an invite</button></div>` : ''}
       ${c.theyShare ? (c.hidden
         ? `<button type="button" class="btn block" data-unhide>Show ${first}’s list in People again</button>`
         : `<button type="button" class="btn block" data-hide>Hide ${first}’s list from People</button>`) : ''}
       ${both ? `<button type="button" class="btn block danger-text" data-stopmine>Stop sharing my wishlist only</button>` : ''}
+      ${c.keeps ? `<button type="button" class="btn block danger-text" data-stopkeeper>Stop ${first} keeping my list</button>` : ''}
     </div>
     ${c.theyShare && !c.hidden ? `<p class="hint">Hiding is just for you — ${first} isn’t told, and you can bring the list back here any time.</p>` : ''}`,
   'Done', async () => {}, both ? {
@@ -1094,6 +1158,8 @@ function openConnection(c) {
     if (e.target.closest('[data-sharemine]') && await guard(() => api.addShare(c.email))) done(`${firstName({ display_name: who })} can see your wishlist now`);
     if (e.target.closest('[data-reemail]') && await trySendInvite(c.email)) toast('Invite emailed');
     if (e.target.closest('[data-retext]')) textInvite(c.email);
+    if (e.target.closest('[data-stopkeeper]') && await askConfirm(`Remove ${who}? ${who} won't be able to edit your list or see what's been bought from it.`, 'Remove', true)
+      && await guard(() => api.rpc('remove_manager', { p_list: state.session.user.id, p_email: c.email }))) done(`${firstName({ display_name: who })} no longer helps keep your list`);
     if (e.target.closest('[data-hide]') && await guard(() => hide(true))) done(`${firstName({ display_name: who })}’s list is hidden`);
     if (e.target.closest('[data-unhide]') && await guard(() => hide(false))) done(`${firstName({ display_name: who })}’s list is back in People`);
     if (e.target.closest('[data-stopmine]') && await askConfirm(`Stop sharing your wishlist with ${who}? You'll still see theirs.`, 'Stop sharing', true)
@@ -1103,7 +1169,8 @@ function openConnection(c) {
 
 function openNewManaged() {
   openSheet('A list for someone else', `
-    <p class="hint" style="margin-top:0">For a child, or anyone who won't use ${esc(CONFIG.APP_NAME)}. You keep it up to date. Everyone who can see your wishlist can see this one too — and you see what's been bought (never by whom).</p>
+    <p class="hint" style="margin-top:0">For a child, a partner, or anyone who won't keep their own. You keep it up to date. Everyone who can see your wishlist can see this one too, and you see what's been bought (never by whom).</p>
+    <p class="hint">If they're on ${esc(CONFIG.APP_NAME)}, link the list to their account after you make it, so what's bought stays a surprise for them.</p>
     <label><span class="lbl">Their name</span><input name="name" required maxlength="60" placeholder="e.g. Ellie"></label>
     ${birthdayFields({}).replace('your birthday', 'their birthday')}`,
   'Create list', async (fd) => {
@@ -1126,10 +1193,14 @@ async function renderFamily(el) {
     <a class="row" href="#/family/${p.owner_id}">
       ${avatar(p, p.owner_id)}
       <div class="rmain"><div class="rt">${esc(p.display_name || p.email)}${newPill(p.new_count)}</div>
-        <div class="rs">${[`${p.item_count} wish${p.item_count === 1 ? '' : 'es'}`, p.managed && !p.i_manage ? `Kept by ${esc(firstName({ display_name: p.managed_by_name }))}` : '', bdayText(p)].filter(Boolean).join(' · ')}</div></div>
+        <div class="rs">${[`${p.item_count} wish${p.item_count === 1 ? '' : 'es'}`,
+          p.i_manage ? (p.linked ? `Linked to ${esc(firstName(p))}’s account` : p.managed ? 'Not on the app' : '')
+            : p.managed ? `Kept by ${esc(firstName({ display_name: p.managed_by_name }))}`
+            : p.linked && !p.direct ? `${esc(firstName({ display_name: p.managed_by_name }))} helps keep it` : '',
+          bdayText(p)].filter(Boolean).join(' · ')}</div></div>
       <span class="chev" aria-hidden="true">›</span>
     </a>`;
-  const shareBack = people.filter((p) => !p.managed && !p.shared_back && !p.share_back_dismissed);
+  const shareBack = people.filter((p) => sharedDirect(p) && !p.shared_back && !p.share_back_dismissed);
   el.innerHTML = `
     <header class="page-head"><div><h1>People</h1><div class="sub">Wishlists you can see</div></div>
       <button class="btn primary pill" data-addperson>+ Add</button></header>
@@ -1143,7 +1214,7 @@ async function renderFamily(el) {
     ${theirs.length ? `<section class="panel t-sky"><header class="ph"><h2>Their lists</h2><span class="count">${theirs.length}</span></header>
         <div class="rows">${theirs.map(personRow).join('')}</div></section>`
       : `<div class="empty"><span class="ser">No lists yet</span>When someone shares their wishlist with <strong>${esc(state.profile.email)}</strong>, it shows up here. To share yours, go to <a href="#/settings">Settings</a>.</div>`}
-    ${managing.length ? `<section class="panel t-lilac"><header class="ph"><h2>Lists you keep</h2><span class="count">For people not on the app</span></header>
+    ${managing.length ? `<section class="panel t-lilac"><header class="ph"><h2>Lists you keep</h2><span class="count">You see what’s bought</span></header>
         <div class="rows">${managing.map(personRow).join('')}</div></section>` : ''}
     <button class="btn block dashed" data-newmanaged>+ Make a list for someone else (a child, a partner…)</button>`;
   el.onclick = async (e) => {
@@ -1162,7 +1233,7 @@ async function openPickManager(info, done) {
   const options = (await loadConnections()).filter((c) => !taken.has(c.email));
   const name = esc(firstName(info));
   const form = openSheet('Add a co-manager', `
-    <p class="hint" style="margin-top:0">They'll be able to add and edit ${name}'s wishes. Anyone who can see their wishlist can see ${name}'s too.</p>
+    <p class="hint" style="margin-top:0">They'll be able to add and edit ${name}'s wishes. Anyone who can see their wishlist can see ${name}'s too.${info.linked_email ? ` ${name} approves it first.` : ''}</p>
     ${options.length ? `<div class="picks">${options.map((c, n) => `
       <label class="pick person-pick"><input type="radio" name="mgr" value="${esc(c.email)}">
         ${avatar({ display_name: c.name, email: c.email, avatar_url: c.avatar_url }, c.email, 'sm')}<span>${esc(c.name || c.email)}</span><span class="when">${c.joined ? '' : 'Not signed in yet'}</span></label>`).join('')}</div>`
@@ -1173,6 +1244,7 @@ async function openPickManager(info, done) {
     const em = fd.get('mgr');
     if (!em) { if (options.length) throw new Error('Pick someone'); return; }
     await api.rpc('add_manager', { p_list: info.list_id, p_email: em });
+    if (info.linked_email) { toast(`Asked ${firstName(info)} to approve`); done(); return; }
     const sent = await trySendInvite(em, 'manager', info.list_id);
     if (sent !== null) toast(sent ? 'Co-manager added — they’ve been emailed' : 'Co-manager added');
     done();
@@ -1184,9 +1256,10 @@ async function openPickManager(info, done) {
   });
 }
 
-// Manage a list you keep for someone: details, co-managers, hand-off, delete.
+// Manage a list you keep for someone: details, co-managers, who it's for, delete.
 async function openManage(person) {
   const info = (await api.rpc('managed_list_info', { p_list: person.owner_id }))[0];
+  if (info.linked_email) return openManageLinked(person, info);
   const name = esc(firstName(info));
   const managers = info.managers || [];
   const form = openSheet(`${info.display_name}'s list`, `
@@ -1203,15 +1276,18 @@ async function openManage(person) {
     </div>
     ${info.i_created ? `
       <button type="button" class="btn block" data-addmgr style="margin-top:6px">+ Add a co-manager</button>
-      <p class="hint">Co-managers can add and edit wishes. Anyone who can see a co-manager's list can see this one too.</p>
-      <div class="lbl" style="margin-top:14px">Hand it over</div>
-      ${info.claim_email ? `
-        <p class="hint" style="margin-top:0">Waiting for <strong>${esc(info.claim_email)}</strong> to sign in. Then it becomes ${name}'s own list.</p>
-        <div class="split-btns"><button type="button" class="btn" data-resendhand>Email again</button><button type="button" class="btn" data-cancelhand>Cancel hand-off</button></div>`
-      : `<p class="hint" style="margin-top:0">When ${name} is ready for their own account, enter their email. Once they sign in, the list is theirs — everyone who sees it now still can, and gifts become a surprise for ${name} too.</p>
+      <p class="hint">Co-managers can add and edit wishes and see what's bought. Anyone who can see a co-manager's list can see this one too.</p>
+      <div class="lbl" style="margin-top:14px">Who's this list for?</div>
+      ${info.link_state === 'pending' ? `
+        <p class="hint" style="margin-top:0">Waiting for <strong>${esc(info.for_email)}</strong> to accept. Until then, nothing changes for you, and ${name} can't see this list or what's been bought from it.</p>
+        <div class="split-btns"><button type="button" class="btn" data-resendlink>Email again</button><button type="button" class="btn" data-cancellink>Cancel request</button></div>`
+      : info.link_state === 'declined' ? `
+        <p class="hint" style="margin-top:0">${name} said no thanks. The list stays with you, and ${name} (<strong>${esc(info.for_email)}</strong>) still can't see it or what's been bought from it.</p>
+        <div class="split-btns"><button type="button" class="btn" data-relink>Ask again</button><button type="button" class="btn" data-cancellink>Forget the email</button></div>`
+      : `<p class="hint" style="margin-top:0">If ${name} is on ${esc(CONFIG.APP_NAME)} (or will be), enter the email they sign in with. ${name} is asked to accept. Then it becomes ${name}'s own Wishlist: they can add and edit wishes, but they never see what's been bought or by whom. You${managers.length ? ' and your co-managers' : ''} keep managing it and still see what's bought. From the moment you ask, ${name} can't see this list as a shopper.</p>
         <div class="inline-form" style="margin-top:0">
-          <input type="email" name="hand" placeholder="${name}'s email" inputmode="email" aria-label="${name}'s email">
-          <button class="btn" type="button" data-hand>Hand over</button>
+          <input type="email" name="link" placeholder="${name}'s email" inputmode="email" aria-label="${name}'s email">
+          <button class="btn" type="button" data-link>Link</button>
         </div>`}` : ''}`,
   'Save', async (fd) => {
     const n = fd.get('name').trim();
@@ -1229,19 +1305,55 @@ async function openManage(person) {
     const rm = e.target.closest('[data-rmmgr]');
     if (rm && await askConfirm(`Remove ${rm.dataset.rmmgr} as a co-manager?`, 'Remove', true)
       && await guard(() => api.rpc('remove_manager', { p_list: info.list_id, p_email: rm.dataset.rmmgr }), 'Removed')) reopen();
-    if (e.target.closest('[data-hand]')) {
-      const em = form.elements.hand.value.trim().toLowerCase();
+    if (e.target.closest('[data-link]')) {
+      const em = form.elements.link.value.trim().toLowerCase();
       if (!em.includes('@')) return toast(`Enter ${firstName(info)}'s email`, true);
-      if (!(await askConfirm(`Hand ${info.display_name}'s list over to ${em}? When they sign in it becomes their own list, and you'll see it like any other shared list.`, 'Hand over'))) return;
+      if (!(await askConfirm(`Ask ${em} to accept this list? If they do, it becomes ${firstName(info)}'s own Wishlist. They can add and edit wishes but won't see what's been bought or by whom. You keep managing it.`, 'Ask'))) return;
       let result;
-      if (!(await guard(async () => { result = await api.rpc('hand_off_list', { p_list: info.list_id, p_email: em }); }))) return;
-      if (result === 'moved') { toast(`It's now ${firstName(info)}'s own list`); form.closest('.sheet-wrap').remove(); await loadPeople(); location.hash = '#/family'; return; }
-      const sent = await trySendInvite(em, 'handoff', info.list_id);
-      if (sent !== null) toast(sent ? 'Invite sent — it moves over when they sign in' : 'Set — it moves over when they sign in');
+      if (!(await guard(async () => { result = await api.rpc('link_list', { p_list: info.list_id, p_email: em }); }))) return;
+      if (result === 'asked') toast(`Asked. ${firstName(info)} will see it on their Wishlist.`);
+      else { const sent = await trySendInvite(em, 'handoff', info.list_id); if (sent !== null) toast(sent ? 'Invite sent. They can accept once they sign in.' : 'Set. They can accept once they sign in.'); }
       reopen();
     }
-    if (e.target.closest('[data-resendhand]') && await trySendInvite(info.claim_email, 'handoff', info.list_id)) toast('Invite sent');
-    if (e.target.closest('[data-cancelhand]') && await guard(() => api.rpc('hand_off_list', { p_list: info.list_id, p_email: '' }), 'Hand-off cancelled')) reopen();
+    if (e.target.closest('[data-resendlink]') && await trySendInvite(info.for_email, 'handoff', info.list_id)) toast('Invite sent');
+    if (e.target.closest('[data-relink]') && await guard(() => api.rpc('link_list', { p_list: info.list_id, p_email: info.for_email }), `Asked ${firstName(info)} again`)) reopen();
+    if (e.target.closest('[data-cancellink]') && await askConfirm(`Cancel? ${firstName(info)} will be able to see this list again, including what's been bought from it, if they can see your list.`, 'Cancel request', true)
+      && await guard(() => api.rpc('link_list', { p_list: info.list_id, p_email: '' }), 'Cancelled')) reopen();
+  });
+}
+
+// A list linked to the person's own account, that you help keep.
+async function openManageLinked(person, info) {
+  const name = esc(firstName(info));
+  const others = (info.managers || []).filter((m) => m.email !== state.profile.email && !m.pending);
+  const waiting = (info.managers || []).filter((m) => m.pending);
+  const form = openSheet(`${info.display_name}'s list`, `
+    <div class="conn-head">${avatar(person, info.list_id, 'lg')}
+      <div><div class="small">Linked to ${name}'s account</div><div class="muted small">${esc(info.linked_email)}</div></div></div>
+    <p class="hint">${name} can add and edit wishes here and keeps their own name, photo and birthday up to date. Gifts stay a surprise: ${name} never sees what's been bought or by whom.</p>
+    <div class="lbl">Kept by</div>
+    <div class="mgr-list">
+      <div class="share-row"><div class="who">${avatar(state.profile, state.session.user.id, 'sm')}<div><div>You</div><div class="muted small">Helps keep it</div></div></div></div>
+      ${others.map((m) => `
+        <div class="share-row"><div class="who">${avatar({ display_name: m.name, email: m.email }, m.email, 'sm')}
+          <div><div>${esc(m.name || m.email)}</div><div class="muted small">Helps keep it</div></div></div></div>`).join('')}
+      ${waiting.map((m) => `
+        <div class="share-row"><div class="who">${avatar({ display_name: m.name, email: m.email }, m.email, 'sm')}
+          <div><div>${esc(m.name || m.email)}</div><div class="muted small">Waiting for ${name} to approve</div></div></div>
+          <button type="button" class="btn text danger" data-rmmgr="${esc(m.email)}">Cancel</button></div>`).join('')}
+    </div>
+    <button type="button" class="btn block" data-addmgr style="margin-top:6px">+ Add a co-manager</button>
+    <p class="hint">${name} approves new co-managers and can remove anyone. Everyone who keeps it can add and edit wishes and see what's bought. Anyone who can see their lists can see ${name}'s too.</p>`,
+  'Done', async () => {}, {
+    danger: { label: 'Stop managing this list', ask: `Stop managing ${info.display_name}'s list? It stays ${firstName(info)}'s. You'll only see it if ${firstName(info)} shares it with you${others.length ? ' or through another co-manager' : ''}.`,
+      run: async () => { await api.rpc('remove_manager', { p_list: info.list_id, p_email: state.profile.email }); toast('You no longer manage it'); location.hash = '#/family'; } },
+  });
+  const reopen = async () => { form.closest('.sheet-wrap').remove(); await loadPeople(); openManage(state.people.find((p) => p.owner_id === info.list_id) || person); };
+  form.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-addmgr]')) openPickManager({ ...info, managers: [...(info.managers || []), { email: info.linked_email }] }, reopen);
+    const rm = e.target.closest('[data-rmmgr]');
+    if (rm && await askConfirm(`Cancel the request for ${rm.dataset.rmmgr}?`, 'Cancel request', true)
+      && await guard(() => api.rpc('remove_manager', { p_list: info.list_id, p_email: rm.dataset.rmmgr }), 'Cancelled')) reopen();
   });
 }
 
@@ -1286,7 +1398,7 @@ async function renderPerson(el, ownerId) {
     const link = safeUrl(i.url) ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">View on ${esc(domain(i.url))} ↗</a>` : '<span style="margin-right:auto"></span>';
     let acts = '';
     if (keep && !i.off_list) acts += `<button class="btn" data-medit="${i.id}">Edit</button>`;
-    if (keep && !i.off_list && !isGift(i) && i.purchased_qty >= totalQty(i)) acts += `<button class="btn" data-mclear="${i.id}">Given — clear it</button>`;
+    if (keep && !person.linked && !i.off_list && !isGift(i) && i.purchased_qty >= totalQty(i)) acts += `<button class="btn" data-mclear="${i.id}">Given — clear it</button>`;
     if (i.my_qty) acts += `<button class="btn danger" data-undo="${i.id}">${i.off_list ? 'Delete' : 'Uncheck'}</button><button class="btn" data-buy="${i.id}">Edit gift</button>`;
     else if (!done(i)) acts += `<button class="btn primary" data-buy="${i.id}">${isGift(i) ? 'I’m giving one' : 'I bought this'}</button>`;
     return `
@@ -1304,7 +1416,9 @@ async function renderPerson(el, ownerId) {
       </div>`;
   };
   const subBits = [bdayText(person),
-    keep ? 'Kept by you · you see what’s bought' : person.managed ? `Kept by ${esc(firstName({ display_name: person.managed_by_name }))}` : `Hidden from ${esc(name)}`,
+    keep ? (person.linked ? `Linked to ${esc(name)}’s account · you see what’s bought, ${esc(name)} doesn’t` : 'Kept by you · you see what’s bought')
+      : person.managed ? `Kept by ${esc(firstName({ display_name: person.managed_by_name }))}`
+      : person.linked && !person.direct ? `Hidden from ${esc(name)} · ${esc(firstName({ display_name: person.managed_by_name }))} helps keep it` : `Hidden from ${esc(name)}`,
     newCount ? `${newCount} new since you last looked` : ''];
 
   el.innerHTML = `
@@ -1314,7 +1428,7 @@ async function renderPerson(el, ownerId) {
         <div class="sub">${subBits.filter(Boolean).join(' · ')}${hasFav ? `<br>${STAR(true)} = ${esc(name)} really wants it` : ''}</div></div></div>
       ${keep ? '<button class="btn primary pill" data-madd>+ Add</button>' : ''}</header>
     ${keep ? `<button class="btn block" data-manage style="margin:-4px 0 14px">Manage ${esc(name)}'s list</button>` : ''}
-    ${!person.managed && !person.shared_back && !person.share_back_dismissed ? `<div class="nudge"><span>${esc(name)} can’t see your wishlist yet.</span><button class="btn primary" data-shareback>Share mine</button></div>` : ''}
+    ${sharedDirect(person) && !person.shared_back && !person.share_back_dismissed ? `<div class="nudge"><span>${esc(name)} can’t see your wishlist yet.</span><button class="btn primary" data-shareback>Share mine</button></div>` : ''}
     ${items.length ? grouped(items, row, rank) : `<div class="empty"><span class="ser">Nothing on ${esc(name)}'s list</span>${keep ? 'Tap <strong>+ Add</strong> to add their first wish.' : 'Check back later.'}</div>`}
     <button class="btn block dashed" data-offlist>+ Record a gift that's not on ${esc(name)}'s list</button>
     ${keep ? '' : `<button class="btn block link-foot" data-hidelist>Hide ${esc(name)}'s list from People</button>`}`;
@@ -1546,7 +1660,7 @@ async function renderSettings(el) {
             ${avatar({ display_name: c.name, email: c.email, avatar_url: c.avatar_url }, c.email, 'sm')}
             <div class="rmain"><div class="rt">${esc(c.name || c.email)}</div><div class="rs">${esc(connStatus(c))}</div></div>
           </button>
-          ${c.iShare ? '<span class="chev" aria-hidden="true">›</span>' : `<button class="btn primary" data-sharemine="${esc(c.email)}">Share mine</button>`}
+          ${c.iShare || c.keeps ? '<span class="chev" aria-hidden="true">›</span>' : `<button class="btn primary" data-sharemine="${esc(c.email)}">Share mine</button>`}
         </div>`).join('') : `<div class="row"><div class="rmain"><div class="rs" style="white-space:normal">Your wishlist isn't shared with anyone yet. Tap <strong>+ Add a person</strong>.</div></div></div>`}</div>
     </section>
     <section class="panel pad">

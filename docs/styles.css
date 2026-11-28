@@ -263,7 +263,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--cherry); ou
 .sheet-foot.split { flex-direction: row; }
 .sheet-foot.split .btn { flex: 1; min-height: 46px; }
 .sheet.confirm { max-width: 420px; }
-.sheet.confirm .sheet-body p { font: italic 400 21px/28px var(--serif); margin: 16px 0 8px; padding-right: 4px; }
+.sheet.confirm .sheet-body p { font: 500 16px/1.5 var(--sans); margin: 16px 0 8px; padding-right: 4px; }
 .item-recap { font-weight: 600; margin: 0 0 14px; }
 
 #toast {
@@ -413,3 +413,11 @@ img.av { object-fit: cover; background: var(--surface2); border: 1px solid var(-
 .conn-acts .split-btns { margin: 0; }
 .btn.danger-text { color: var(--danger); }
 .btn.link-foot { margin-top: 10px; border: 0; background: none; color: var(--sub); font-weight: 500; }
+
+/* Requests waiting on you (Wishlist) and the keep note */
+.row.req { flex-wrap: wrap; align-items: flex-start; }
+.row.req .rmain { flex-basis: 100%; }
+.rs.wrap { white-space: normal; }
+.req-acts { display: flex; gap: 8px; margin-left: auto; margin-top: 8px; }
+.keep-note { align-items: flex-start; }
+.keep-note .btn { flex: none; }

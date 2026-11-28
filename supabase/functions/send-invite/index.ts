@@ -33,8 +33,8 @@ export function inviteEmail({ kind, inviter_name, invitee_name, list_name, invit
     lines = [`${who} keeps a wishlist for ${list_name} on Wrapped and has added you as a co-manager, so you can add and edit wishes too.`];
   } else if (kind === 'handoff') {
     subject = `${who} set up your wishlist on Wrapped`;
-    lines = [`${who} has been keeping a wishlist for you on Wrapped, and it's ready to hand over.`,
-      'Sign in with this email address and it becomes your own list. Everything already on it comes with you, and from then on, what people buy you stays a surprise.'];
+    lines = [`${who} has been keeping a wishlist for you on Wrapped and would like to make it yours.`,
+      `Sign in with this email address and you'll be asked to accept it. If you do, it becomes your own list: everything on it comes with you, ${who} keeps helping with it, and what people buy you stays a surprise.`];
   } else {
     subject = `${who} added you on Wrapped`;
     lines = [`${who} shared their wishlist with you on Wrapped, so you can see what they'd love and quietly mark things as bought. They never see who got what.`,

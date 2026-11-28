@@ -24,11 +24,11 @@ psql('postgres', 'drop database if exists apitest; create database apitest;');
 psql('apitest', readFileSync(ROOT + 'tests/supabase_stub.sql', 'utf8'));
 if (process.env.SCHEMA_MODE === 'upgrade') {
   psql('apitest', readFileSync(ROOT + 'tests/fixtures/schema_v1_live.sql', 'utf8'));
-  for (const f of ['002_versions.sql', '003_received_and_renames.sql', '004_people_managed_new.sql', '005_hide_and_no_thanks.sql']) psql('apitest', readFileSync(ROOT + 'supabase/migrations/' + f, 'utf8'));
+  for (const f of ['002_versions.sql', '003_received_and_renames.sql', '004_people_managed_new.sql', '005_hide_and_no_thanks.sql', '006_linked_lists.sql']) psql('apitest', readFileSync(ROOT + 'supabase/migrations/' + f, 'utf8'));
 } else psql('apitest', readFileSync(ROOT + 'supabase/schema.sql', 'utf8'));
 console.log(`Schema: ${process.env.SCHEMA_MODE || 'fresh'}`);
 const mk = (email) => psql('apitest', `insert into auth.users(email) values ('${email}') returning id;`);
-const U = { cait: mk('cait@example.com'), sis: mk('sister@example.com') };
+const U = { cait: mk('cait@example.com'), sis: mk('sister@example.com'), ty: mk('tyler@example.com') };
 
 const lit = (v) => (v === null || v === undefined ? 'null'
   : Array.isArray(v) ? `ARRAY[${v.map(lit).join(', ')}]::text[]`   // PostgREST turns JSON arrays into Postgres arrays
@@ -197,16 +197,41 @@ await tryIt('rpc add_manager', () => cait.rpc('add_manager', { p_list: kid, p_em
 await tryIt('sendInvite manager', () => cait.sendInvite('sister@example.com', 'manager', kid));
 check('co-manager email subject', /help keep Ellie B's wishlist/.test(outbox.at(-1)?.subject || ''));
 const info = await tryIt('rpc managed_list_info', () => cait.rpc('managed_list_info', { p_list: kid }));
-check('managed_list_info has what the sheet reads', info && ['list_id', 'display_name', 'i_created', 'creator_name', 'managers', 'claim_email', 'avatar_url'].every((k) => k in info[0]) && info[0].managers[0].email === 'sister@example.com');
+check('managed_list_info has what the sheet reads', info && ['list_id', 'display_name', 'i_created', 'creator_name', 'managers', 'for_email', 'link_state', 'linked_email', 'avatar_url'].every((k) => k in info[0]) && info[0].managers[0].email === 'sister@example.com');
 await tryIt('setAvatar on a kept list', () => cait.setAvatar(kid, new Blob(['x'], { type: 'image/jpeg' })));
 await tryIt('rpc remove_manager', () => cait.rpc('remove_manager', { p_list: kid, p_email: 'sister@example.com' }));
-const hand = await tryIt('rpc hand_off_list (pending)', () => cait.rpc('hand_off_list', { p_list: kid, p_email: 'ellie@example.com' }));
-check('hand-off waits for sign-in', hand === 'pending');
+const asked = await tryIt('rpc link_list (not on the app yet)', () => cait.rpc('link_list', { p_list: kid, p_email: 'ellie@example.com' }));
+check('link to someone not on the app = invited', asked === 'invited');
 await tryIt('sendInvite handoff', () => cait.sendInvite('ellie@example.com', 'handoff', kid));
-check('hand-off email subject', outbox.at(-1)?.subject === 'Cait set up your wishlist on Wrapped');
-await tryIt('rpc hand_off_list cancel', () => cait.rpc('hand_off_list', { p_list: kid, p_email: '' }));
+check('link email subject', outbox.at(-1)?.subject === 'Cait set up your wishlist on Wrapped');
+check('link email asks them to accept', /accept/i.test(outbox.at(-1)?.textContent || outbox.at(-1)?.htmlContent || ''));
+await tryIt('rpc link_list cancel', () => cait.rpc('link_list', { p_list: kid, p_email: '' }));
 await tryIt('rpc clear_received reaches managers', async () => { try { await cait.rpc('clear_received', { p_item: kl[0].id }); } catch (e) { if (!/fully received/.test(e.message)) throw e; } });
 await tryIt('rpc delete_managed_list', () => cait.rpc('delete_managed_list', { p_list: kid }));
+
+console.log('Linked lists');
+const ty = clientFor(U.ty);
+const tl = await tryIt('create a list for Tyler', () => cait.rpc('create_managed_list', { p_name: 'Tyler', p_month: null, p_day: null }));
+await tryIt('addItem onto it', () => cait.addItem({ kind: 'item', name: 'Bike stand', notes: null, favourite: false, size: null, variant: null, versions: null, versions_mode: 'any', url: null, price: 160, price_max: null, quantity: 1, owner_id: tl }));
+check('link to someone on the app = asked', (await tryIt('rpc link_list', () => cait.rpc('link_list', { p_list: tl, p_email: 'tyler@example.com' }))) === 'asked');
+const reqs = await tryIt('rpc my_requests', () => ty.rpc('my_requests'));
+check('request has what the Wishlist reads', reqs?.[0]?.kind === 'link' && reqs[0].list_id === tl && reqs[0].from_name === 'Cait' && reqs[0].item_count === 1);
+check('answer_request accept', (await tryIt('rpc answer_request', () => ty.rpc('answer_request', { p_kind: 'link', p_list: tl, p_email: null, p_accept: true }))) === 'linked');
+const tyItems = await tryIt('owner_list after linking', () => ty.rpc('owner_list'));
+check('the wishes are on his Wishlist', tyItems?.[0]?.name === 'Bike stand');
+const kp = await tryIt('rpc my_keepers', () => ty.rpc('my_keepers'));
+check('my_keepers has what the note reads', kp?.[0]?.email === 'cait@example.com' && 'name' in kp[0] && 'avatar_url' in kp[0]);
+const cp = await tryIt('shared_with_me has linked + direct', () => cait.rpc('shared_with_me'));
+const trow = cp?.find((r) => r.owner_id === U.ty);
+check('Cait sees it as a list she keeps', trow && trow.linked === true && trow.direct === false && trow.i_manage === true);
+const li = await tryIt('managed_list_info on a linked list', () => cait.rpc('managed_list_info', { p_list: U.ty }));
+check('linked_email comes back', li?.[0]?.linked_email === 'tyler@example.com');
+await tryIt('add_manager on a linked list (asks Tyler)', () => cait.rpc('add_manager', { p_list: U.ty, p_email: 'sister@example.com' }));
+const r2 = await tryIt('helper request', () => ty.rpc('my_requests'));
+check('helper request has what the Wishlist reads', r2?.[0]?.kind === 'helper' && r2[0].email === 'sister@example.com' && r2[0].from_name === 'Cait');
+await tryIt('answer_request helper accept', () => ty.rpc('answer_request', { p_kind: 'helper', p_list: null, p_email: 'sister@example.com', p_accept: true }));
+await tryIt('Tyler removes a co-manager', () => ty.rpc('remove_manager', { p_list: U.ty, p_email: 'sister@example.com' }));
+check('only Cait keeps it now', (await ty.rpc('my_keepers'))?.length === 1);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
