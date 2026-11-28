@@ -170,7 +170,7 @@ Sign-in codes already go through Brevo (step 4). Invites use Brevo too, but thro
 
 **8a. Get a Brevo API key**
 1. In Brevo, click your name (top right) → **SMTP & API** → **API Keys** tab → **Generate a new API key**. Name it `Wrapped invites`.
-2. Copy the key (it starts with `xkeysib-`). Save it in **My Drive › DrivePasswordStorage**; Brevo won't show it again.
+2. Copy the key (it starts with `xkeysib-`). Save it in **My Drive › DrivePasswordStorage**; Brevo won't show it again. If Brevo offers an expiry setting, choose **never expires** (the default expires after 90 days unused).
 
 **8b. Let Supabase use it.** Brevo blocks API calls from computers it hasn't seen before, and Supabase sends from a different address each time.
 1. In Brevo: your name → **Security** → **Authorized IPs**.

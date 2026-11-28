@@ -93,12 +93,12 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
 | Thing | Where |
 |---|---|
 | Database password / `SUPABASE_DB_URL` | My Drive › DrivePasswordStorage; GitHub repo secret |
-| Brevo API key ("Wrapped invites", Transactional email: All, everything else None) | My Drive › DrivePasswordStorage; Supabase Edge Function secret `BREVO_API_KEY` |
+| Brevo API key ("Wrapped invites", Transactional email: All, everything else None, set to never expire) | My Drive › DrivePasswordStorage; Supabase Edge Function secret `BREVO_API_KEY` |
 | Brevo SMTP key (sign-in codes) | Supabase → Authentication → SMTP settings |
 
 ## 9. Known gotchas
 
-- Brevo API keys **expire after 90 days unused** → invites fail with "The email service refused it". Make a new key and replace `BREVO_API_KEY`.
+- The Brevo API key is set to **never expire** (Brevo's default is 90 days unused). If invites ever fail with "The email service refused it", check the key still exists/is active; if not, make a new one (Transactional email: All) and replace `BREVO_API_KEY`.
 - Brevo may turn **IP blocking for API keys** back on after ~30 days → Brevo › Security › Authorized IPs › keep **API keys: Deactivated**.
 - New SQL functions need explicit grants (default privileges are revoked on this project).
 - `apply_migrations.sh` needs the **session pooler** URL; a password with symbols must be URL-encoded (use letters and numbers).
