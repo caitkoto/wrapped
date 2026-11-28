@@ -20,6 +20,7 @@ Do the steps in order. Save every password and key mentioned here in **My Drive 
 
 | Path | What it is |
 |---|---|
+| `PROJECT_CONTEXT.md` | **Read first** if you're new to the project (or an AI picking it up): what Wrapped is, how it's built and shipped, decisions and why. |
 | `docs/` | The app itself. GitHub Pages serves this folder. |
 | `docs/config.js` | **The only file you edit** (step 3): your Supabase address and public key. |
 | `supabase/schema.sql` | The database: tables, privacy rules and app functions. Pasted into Supabase once (step 2). |
