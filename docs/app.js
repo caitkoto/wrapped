@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 
 // Bump with tools/bump_version.py on every release. Must match docs/version.json.
-const APP_VERSION = '2026.11.28-8';
+const APP_VERSION = '2026.11.28-9';
 
 // ---------------------------------------------------------------------------
 // Data layer. All secrecy is enforced in the database; this just calls it.
@@ -682,11 +682,50 @@ async function renderOnboarding(step = 1) {
   };
   const finish = (addWish) => {
     $app.onclick = null;
+    markSeen();
     location.hash = '#/mine';
     renderShell();
     if (addWish) setTimeout(() => openItemSheet(), 350);
   };
   render();
+}
+
+// ---------------------------------------------------------------------------
+// What's new: shown once per device after an update with notes. Add an entry here
+// (newest first) whenever a release has something people should know about.
+// ---------------------------------------------------------------------------
+const WHATS_NEW = [
+  { version: '2026.11.28-9', title: 'New in Wrapped', items: [
+    ['sage', 'family', 'Easier sharing', 'Tap + Add in People to share your wishlist. They get an invite by email or text, and when someone adds you, you can share yours back in one tap.'],
+    ['peach', 'mine', 'Lists for someone else', 'Keep a wishlist for a child, or anyone not on the app. Everyone who sees your list sees theirs too. Start one at the bottom of People.'],
+    ['rose', 'spark', 'New tags', 'Wishes added since you last looked at someone’s list are marked New, and People shows how many.'],
+    ['sky', 'photo', 'Profile photos', 'Add a photo in Settings so people see your face instead of a letter.'],
+  ] },
+];
+const SEEN_KEY = 'wrapped-seen-version';
+const getSeen = () => { try { return localStorage.getItem(SEEN_KEY); } catch { return APP_VERSION; } };
+const markSeen = () => { try { localStorage.setItem(SEEN_KEY, APP_VERSION); } catch { /* fine */ } };
+const NEW_ICONS = {
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>',
+  photo: '<rect x="3" y="5" width="18" height="15" rx="3"/><circle cx="12" cy="12.5" r="3.5"/><path d="M8 5l1.5-2h5L16 5"/>',
+};
+function maybeShowWhatsNew() {
+  const seen = getSeen();
+  if (seen === APP_VERSION) return;
+  // Everything newer than what this device last saw (first time with this feature: just the latest).
+  const notes = WHATS_NEW.filter((n) => (seen ? n.version > seen : n === WHATS_NEW[0]) && n.version <= APP_VERSION);
+  markSeen();
+  if (!notes.length) return;
+  const items = notes.flatMap((n) => n.items).slice(0, 6);
+  state.whatsNew = true;   // hold other pop-up messages until this is closed
+  setTimeout(() => openSheet(notes[0].title, `
+    <div class="guide">${items.map(([tint, ic, title, body]) => `
+      <div class="g-step"><span class="g-ic t-${tint}"><svg viewBox="0 0 24 24" aria-hidden="true">${NEW_ICONS[ic] || GUIDE_ICONS[ic] || ICONS[ic]}</svg></span>
+        <div><b>${title}</b><p>${body}</p></div></div>`).join('')}</div>`, 'Got it', async () => {}, { kind: 'whats-new' }), 400);
+  const wait = setInterval(() => {   // once it's closed, let other messages through again
+    if (!document.querySelector('form[data-kind="whats-new"]') && Date.now() - started > 600) { clearInterval(wait); state.whatsNew = false; refreshFlags(); }
+  }, 400);
+  const started = Date.now();
 }
 
 // ---------------------------------------------------------------------------
@@ -714,6 +753,7 @@ function renderShell() {
   $app.querySelector('[data-guide]').addEventListener('click', openGuide);
   route();
   setTimeout(() => api.prefetch?.(), 700);
+  maybeShowWhatsNew();
 }
 
 let routeSeq = 0;
@@ -762,7 +802,7 @@ async function refreshFlags() {
     const back = people.filter((p) => !p.managed && !p.hidden && !p.shared_back && !p.share_back_dismissed).length;
     const sb = document.querySelector('.tabbar [data-tab=family] .dot-badge');
     if (sb) { sb.hidden = !back; sb.title = `${back} ${back === 1 ? 'person shares' : 'people share'} with you but can't see your list`; }
-    if (n && !state.flagToastShown && !location.hash.startsWith('#/gifts')) {
+    if (n && !state.flagToastShown && !location.hash.startsWith('#/gifts') && !state.whatsNew && !document.querySelector('.sheet-wrap')) {
       state.flagToastShown = true;
       toast(`${n === 1 ? 'An item you bought was' : `${n} items you bought were`} removed from a wishlist — see Gifts`);
     }

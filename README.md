@@ -283,6 +283,11 @@ For every update, in this order:
 | 2026.11.28-6 | Opened items stand out in light mode | none |
 | 2026.11.28-7 | People hub with invite emails and one-tap share-back; lists for someone else (co-managers, hand-off); New tags; profile photos; faster page switching | `004_people_managed_new.sql` + step 8 |
 | 2026.11.28-8 | Sharing managed in Settings; text invites; photo cropping; co-managers picked from your people; "No thanks" and hide a list; sign-up adds photo + home-screen step; centred New tag | `005_hide_and_no_thanks.sql` (after 004) |
+| 2026.11.28-9 | "New in Wrapped" popup after updates (shows once per device); automatic releases | none |
+
+## What's new popup
+
+Add an entry to `WHATS_NEW` at the top of the app section in `docs/app.js` (newest first, with the release's version) whenever a release has something people should know. It shows once per device after they update.
 
 ## Ideas for later
 
