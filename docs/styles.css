@@ -316,3 +316,28 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--cherry); ou
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 12px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--line); font-size: 14px; line-height: 20px; }
 .chip button { border: 0; background: none; color: var(--sub); cursor: pointer; font-size: 15px; line-height: 1; padding: 2px 6px; }
 .t-butter { --tint: var(--butter); }
+
+/* Several colours / versions */
+/* Size (1/3) beside the colour column (2/3); extra colours stack inside the colour column */
+.sv { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; align-items: start; }
+.sv > label, .sv-ver > label { margin-bottom: 0; }
+.sv-ver { display: flex; flex-direction: column; gap: 6px; }
+.vers-block { margin-bottom: 14px; }
+.vers { display: flex; flex-direction: column; gap: 6px; }
+.vers:empty { display: none; }
+/* Extra colours line up with the first one; the remove ✕ sits inside the field */
+.ver-row { position: relative; }
+.ver-row input { width: 100%; padding-right: 38px; }
+.ver-row .icon-btn { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); padding: 8px 10px; font-size: 15px; }
+.sv-ver .add-ver { align-self: flex-start; justify-content: flex-start; width: auto; padding-inline: 0; min-height: 30px; }
+form:not(.multi) .multi-only { display: none; }
+form.multi .single-only { display: none; }
+.ver-states { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ver-states li { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; }
+.ver-states li span:nth-child(2) { flex: 1; }
+.ver-states .muted { font-size: 13px; }
+.pick input[type=checkbox] { position: absolute; opacity: 0; pointer-events: none; }
+.pick:has(input[type=checkbox]:checked) { background: var(--sel); border-color: var(--sel); color: var(--on-sel); }
+.pick:has(input[type=checkbox]:focus-visible) { outline: 2px solid var(--cherry); outline-offset: 2px; }
+.pick.off { opacity: .55; cursor: not-allowed; }
+.ver-picks + .hint { margin-top: 6px; }

@@ -1,5 +1,8 @@
 import { CONFIG } from './config.js';
 
+// Bump with tools/bump_version.py on every release. Must match docs/version.json.
+const APP_VERSION = '2026.11.28-5';
+
 // ---------------------------------------------------------------------------
 // Data layer. All secrecy is enforced in the database; this just calls it.
 // (window.__WISHLIST_MOCK__ lets the UI be previewed without a backend.)
@@ -125,11 +128,19 @@ function grouped(items, rowFn, rank = () => 0) {
 }
 
 // Second line of a row: size, colour/version, quantity, notes marker.
+function versionsText(i) {
+  const v = (i.versions || []).map(esc);
+  if (!v.length) return '';
+  if (i.versions_mode === 'all') return `${v.join(' + ')} (${v.length === 2 ? 'both' : 'all'})`;
+  return `${v.slice(0, -1).join(', ')} or ${v[v.length - 1]} (any one)`;
+}
+const totalQty = (i) => i.total_qty ?? (i.versions ? (i.versions_mode === 'all' ? i.versions.length : 1) : i.quantity);
 function detailBits(i) {
   const bits = [];
   if (i.size) bits.push(`Size ${esc(i.size)}`);
-  if (i.variant) bits.push(esc(i.variant));
-  if (!isGift(i) && i.quantity > 1) bits.push(`Wants ${i.quantity}`);
+  if (i.versions?.length) bits.push(versionsText(i));
+  else if (i.variant) bits.push(esc(i.variant));
+  if (!isGift(i) && !i.versions && i.quantity > 1) bits.push(`Wants ${i.quantity}`);
   return bits;
 }
 
@@ -507,18 +518,33 @@ function itemFormHtml(i = {}) {
     </div>
     <label><span class="lbl only-item">What is it?</span><span class="lbl only-gift">Store</span>
       <input name="name" required maxlength="200" value="${esc(i.name)}" placeholder="e.g. Tangle Teezer Detangler Brush"></label>
-    <div class="row2 only-item">
-      <label><span class="lbl">Size</span><input name="size" maxlength="40" value="${esc(i.size)}" placeholder="e.g. L, EU36, King"></label>
-      <label><span class="lbl">Colour or version</span><input name="variant" maxlength="160" value="${esc(i.variant)}" placeholder="e.g. Mocha Brown"></label>
+    <div class="sv only-item">
+      <label><span class="lbl">Size</span><input name="size" maxlength="40" value="${esc(i.size)}" placeholder="e.g. L, EU36"></label>
+      <div class="sv-ver">
+        <label><span class="lbl">Colour or version</span><input name="version" maxlength="60" value="${esc(i.versions?.[0] ?? i.variant ?? '')}" placeholder="e.g. Mocha Brown"></label>
+        <div class="vers">${(i.versions || []).slice(1).map((v, n) => versionInput(v, n + 1)).join('')}</div>
+        <button type="button" class="btn text add-ver" data-addver>+ Add another</button>
+      </div>
+    </div>
+    <div class="only-item vers-block">
+      <div class="multi-only">
+        <div class="seg" role="radiogroup" style="margin:8px 0 4px">
+          <label><input type="radio" name="versions_mode" value="all" ${i.versions_mode === 'all' ? 'checked' : ''}>I'd like all of these</label>
+          <label><input type="radio" name="versions_mode" value="any" ${i.versions_mode !== 'all' ? 'checked' : ''}>Any one is fine</label>
+        </div>
+      </div>
     </div>
     <label class="only-item"><span class="lbl">Link</span><input name="url" inputmode="url" value="${esc(i.url)}" placeholder="Paste the product link"></label>
     <div class="row2 only-item">
       <label><span class="lbl">Price</span><input name="price" type="number" step="0.01" min="0" inputmode="decimal" value="${i.price ?? ''}" placeholder="0"></label>
       <label><span class="lbl">Up to (optional)</span><input name="price_max" type="number" step="0.01" min="0" inputmode="decimal" value="${i.price_max ?? ''}" placeholder="For a range"></label>
     </div>
-    <label class="only-item"><span class="lbl">How many?</span><input name="quantity" type="number" min="1" max="99" inputmode="numeric" value="${i.quantity ?? 1}"></label>
+    <label class="only-item single-only"><span class="lbl">How many?</span><input name="quantity" type="number" min="1" max="99" inputmode="numeric" value="${i.quantity ?? 1}"></label>
     <label><span class="lbl">Notes</span><textarea name="notes" maxlength="500" rows="2" placeholder="Promo codes, alternatives, what it's for…">${esc(i.notes)}</textarea></label>
     <label class="check"><input type="checkbox" name="favourite" ${i.favourite ? 'checked' : ''}><span>${STAR(true)} Favourite — I really want this</span></label>`;
+}
+function versionInput(v, n) {
+  return `<div class="ver-row"><input name="version" maxlength="60" value="${esc(v)}" placeholder="${n === 0 ? 'e.g. Mocha Brown' : 'Another colour'}" aria-label="Colour or version ${n + 1}">${n > 0 ? '<button type="button" class="icon-btn" data-rmver aria-label="Remove">✕</button>' : ''}</div>`;
 }
 function readItemForm(fd) {
   const kind = fd.get('kind') === 'gift_card' ? 'gift_card' : 'item';
@@ -526,20 +552,45 @@ function readItemForm(fd) {
   if (!name) throw new Error(kind === 'gift_card' ? 'Which store?' : 'Give it a name');
   const notes = fd.get('notes').trim() || null;
   const favourite = fd.get('favourite') === 'on';
-  if (kind === 'gift_card') return { kind, name, notes, favourite, size: null, variant: null, url: null, price: null, price_max: null, quantity: 1 };
+  if (kind === 'gift_card') return { kind, name, notes, favourite, size: null, variant: null, versions: null, versions_mode: 'any', url: null, price: null, price_max: null, quantity: 1 };
+  const vers = [...new Set(fd.getAll('version').map((v) => v.trim()).filter(Boolean))];
+  if (vers.length > 10) throw new Error('Up to 10 colours or versions');
+  const multi = vers.length >= 2;
   const price = numOrNull(fd.get('price'));
   let priceMax = numOrNull(fd.get('price_max'));
   if (priceMax != null && price == null) throw new Error('Add the starting price for the range');
   if (priceMax != null && priceMax <= price) priceMax = null;
   return {
-    kind, name, notes, favourite, size: fd.get('size').trim() || null, variant: fd.get('variant').trim() || null, url: normalizeUrl(fd.get('url')),
-    price, price_max: priceMax, quantity: Math.max(1, Math.min(99, Number(fd.get('quantity')) || 1)),
+    kind, name, notes, favourite, size: fd.get('size').trim() || null, url: normalizeUrl(fd.get('url')),
+    variant: multi ? null : vers[0] || null,
+    versions: multi ? vers : null,
+    versions_mode: multi && fd.get('versions_mode') === 'all' ? 'all' : 'any',
+    price, price_max: priceMax, quantity: multi ? 1 : Math.max(1, Math.min(99, Number(fd.get('quantity')) || 1)),
   };
 }
 function wireKindToggle(form) {
   const set = () => { form.dataset.kind = form.querySelector('input[name=kind]:checked').value; };
   form.querySelectorAll('input[name=kind]').forEach((r) => r.addEventListener('change', set));
   set();
+  // Colour/version list: 2+ filled in shows "all of these / any one" and hides quantity
+  const box = form.querySelector('.vers'); // extra colours; the first one sits beside Size
+  const all = () => form.querySelectorAll('input[name=version]');
+  const sync = () => {
+    const filled = [...all()].filter((x) => x.value.trim()).length;
+    form.classList.toggle('multi', filled >= 2 || box.children.length >= 1);
+  };
+  form.addEventListener('input', (e) => { if (e.target.name === 'version') sync(); });
+  form.addEventListener('click', (e) => {
+    if (e.target.closest('[data-addver]')) {
+      if (all().length >= 10) return toast('Up to 10 colours or versions', true);
+      box.insertAdjacentHTML('beforeend', versionInput('', all().length));
+      box.lastElementChild.querySelector('input').focus();
+      sync();
+    }
+    const rm = e.target.closest('[data-rmver]');
+    if (rm) { rm.closest('.ver-row').remove(); sync(); }
+  });
+  sync();
 }
 
 function openItemSheet(item = null, prefill = {}) {
@@ -557,11 +608,26 @@ function openItemSheet(item = null, prefill = {}) {
 async function renderMine(el) {
   const [items, shares] = await Promise.all([api.rpc('owner_list'), api.rpc('my_shares')]);
   state.cache = new Map(items.map((i) => [i.id, i]));
-  const received = items.filter((i) => !isGift(i) && i.received_qty >= i.quantity);
-  const active = items.filter((i) => isGift(i) || i.received_qty < i.quantity);
+  const received = items.filter((i) => !isGift(i) && i.received_qty >= totalQty(i));
+  const active = items.filter((i) => isGift(i) || i.received_qty < totalQty(i));
+  const partial = active.filter((i) => !isGift(i) && i.received_qty > 0);
+  // Partly-received wishes show in Received until you clear what arrived (the rest stays on your list)
+  const partialNew = partial.filter((i) => i.received_qty > (i.received_seen || 0));
+  // What's still wanted on a partly-received wish
+  const stillWanted = (i) => {
+    if (i.versions?.length && i.versions_mode === 'all') {
+      const got = new Set(i.received_versions || []);
+      return i.versions.filter((v) => !got.has(v)).map(esc).join(' + ');
+    }
+    return `${totalQty(i) - i.received_qty} more`;
+  };
   const row = (i) => {
-    const bits = detailBits(i);
-    if (!isGift(i) && i.received_qty) bits.unshift(`${i.received_qty} of ${i.quantity} received`);
+    let bits = detailBits(i);
+    if (!isGift(i) && i.received_qty) {
+      // Show only what's left; what arrived is listed in the Received box above
+      bits = bits.filter((b) => b !== versionsText(i) && !b.startsWith('Wants '));
+      bits.unshift(`Still wanted: ${stillWanted(i)}`);
+    }
     if (isGift(i) && i.notes) bits.push(esc(i.notes));
     else if (i.notes) bits.push(NOTE_ICON);
     return `
@@ -577,12 +643,15 @@ async function renderMine(el) {
     <header class="page-head"><div><h1>Wishlist</h1>
       <div class="sub">${active.length} wish${active.length === 1 ? '' : 'es'} · ${shares.length ? `shared with ${shares.length} ${shares.length === 1 ? 'person' : 'people'}` : '<a href="#/settings">not shared yet</a>'}</div></div>
       <button class="btn primary pill" data-add>+ Add</button></header>
-    ${received.length ? `
+    ${received.length || partialNew.length ? `
       <section class="panel t-rose">
         <header class="ph"><h2>Received</h2><span class="count">Clear once they're in hand</span></header>
         <div class="rows">${received.map((i) => `
-          <div class="row"><div class="rmain"><div class="rt">${esc(i.name)}</div>${i.quantity > 1 ? `<div class="rs">All ${i.quantity}</div>` : ''}</div>
-            <button class="btn text" data-clear="${i.id}">Clear</button></div>`).join('')}</div>
+          <div class="row"><div class="rmain"><div class="rt">${esc(i.name)}</div>${i.received_versions?.length ? `<div class="rs">${i.received_versions.map(esc).join(' + ')}</div>` : totalQty(i) > 1 ? `<div class="rs">All ${totalQty(i)}</div>` : ''}</div>
+            <button class="btn text" data-clear="${i.id}">Clear</button></div>`).join('')}${partialNew.map((i) => `
+          <div class="row"><div class="rmain"><div class="rt">${esc(i.name)}</div>
+            <div class="rs" style="white-space:normal">${i.received_versions?.length ? `${i.received_versions.map(esc).join(' + ')} arrived` : `${i.received_qty} of ${totalQty(i)} arrived`} · ${stillWanted(i)} still on your list</div></div>
+            <button class="btn text" data-ack="${i.id}">Clear</button></div>`).join('')}</div>
       </section>` : ''}
     ${active.length ? grouped(active, row) : `<div class="empty"><span class="ser">Nothing here yet</span>Tap <strong>+ Add</strong> when you find something you'd love.</div>`}`;
 
@@ -599,6 +668,8 @@ async function renderMine(el) {
       }
       return;
     }
+    const ak = e.target.closest('[data-ack]');
+    if (ak) { if (await guard(() => api.rpc('ack_received', { p_item: ak.dataset.ack }), 'Cleared')) route(); return; }
     const c = e.target.closest('[data-clear]');
     if (c) { if (await guard(() => api.rpc('clear_received', { p_item: c.dataset.clear }), 'Cleared')) route(); return; }
     const ed = e.target.closest('[data-edit]');
@@ -633,7 +704,7 @@ async function renderPerson(el, ownerId) {
   const items = await api.rpc('viewer_list', { p_owner: ownerId });
   state.cache = new Map(items.map((i) => [i.id, i]));
   const name = firstName(person);
-  const done = (i) => !isGift(i) && !i.my_qty && (i.purchased_qty >= i.quantity || i.off_list);
+  const done = (i) => !isGift(i) && !i.my_qty && (i.purchased_qty >= totalQty(i) || i.off_list);
   const rank = (i) => (done(i) ? 2 : i.my_qty ? 1 : 0);
   const hasFav = items.some((i) => i.favourite && !done(i));
   const when = (d) => (new Date(d) > new Date() ? `secret until ${shortDate(d)}` : `revealed ${shortDate(d)}`);
@@ -646,15 +717,17 @@ async function renderPerson(el, ownerId) {
     }
     if (i.off_list && i.my_qty) return `Your off-list gift · ${when(i.my_reveal_at)}`;
     if (i.off_list) return 'Off-list gift · already bought';
+    if (i.my_qty && i.my_versions?.length) return `You got ${i.my_versions.join(' + ')} · ${when(i.my_reveal_at)}`;
     if (i.my_qty) return `You bought ${i.quantity > 1 ? i.my_qty : 'this'} · ${when(i.my_reveal_at)}`;
-    if (i.purchased_qty >= i.quantity) return 'Purchased';
-    if (i.purchased_qty) return `${i.purchased_qty} of ${i.quantity} bought`;
+    if (i.purchased_qty >= totalQty(i)) return 'Purchased';
+    if (i.purchased_qty) return `${i.purchased_qty} of ${totalQty(i)} bought`;
     return '';
   };
   const circle = (i) => (i.my_qty ? 'mine' : done(i) ? 'done' : isGift(i) ? 'gift' : i.purchased_qty ? 'partial' : '');
   const row = (i) => {
     const st = statusText(i);
-    const bits = [...(st ? [esc(st)] : []), ...detailBits(i)];
+    // Once bought (by you or fully), the version list lives in the opened row instead of the summary line.
+    const bits = [...(st ? [esc(st)] : []), ...detailBits(i).filter((b) => !(i.versions?.length && (i.my_qty || done(i)) && b === versionsText(i)))];
     if (i.notes) bits.push(NOTE_ICON);
     const link = safeUrl(i.url) ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">View on ${esc(domain(i.url))} ↗</a>` : '<span style="margin-right:auto"></span>';
     let acts = '';
@@ -668,6 +741,7 @@ async function renderPerson(el, ownerId) {
           <span class="rp">${esc(priceText(i))}</span>
         </button>
         <div class="rx">
+          ${versionStates(i)}
           ${i.notes ? `<div class="notes">${esc(i.notes)}</div>` : ''}
           <div class="actions">${link}${acts}</div>
         </div>
@@ -704,10 +778,38 @@ async function renderPerson(el, ownerId) {
   };
 }
 
+// For a wish with several versions: which are bought, which are yours, which are still needed.
+function versionStates(i) {
+  if (!i.versions?.length) return '';
+  const mine = new Set(i.my_versions || []);
+  const taken = new Set(i.taken_versions || []);
+  const anyTaken = i.versions_mode === 'any' && taken.size > 0;
+  return `<ul class="ver-states">${i.versions.map((v) => {
+    const st = mine.has(v) ? ['mine', 'You got this'] : taken.has(v) ? ['done', 'Bought'] : anyTaken ? ['', 'Not needed'] : ['', i.versions_mode === 'all' ? 'Still needed' : 'Available'];
+    return `<li><span class="sc ${st[0]}" aria-hidden="true"></span><span>${esc(v)}</span><span class="muted">${st[1]}</span></li>`;
+  }).join('')}</ul>`;
+}
+
 function openBuy(person, item) {
   const name = esc(firstName(person));
   const gift = isGift(item);
-  const max = gift ? 1 : item.quantity - item.purchased_qty + item.my_qty;
+  const hasVers = !gift && !item.off_list && item.versions?.length;
+  const max = gift || hasVers ? 1 : item.quantity - item.purchased_qty + item.my_qty;
+  let verField = '';
+  if (hasVers) {
+    const mine = new Set(item.my_versions || []);
+    const takenByOthers = new Set((item.taken_versions || []).filter((v) => !mine.has(v)));
+    const all = item.versions_mode === 'all';
+    verField = `
+      <div class="lbl">${all ? 'Which did you get?' : 'Which one did you get?'}</div>
+      <div class="picks ver-picks">${item.versions.map((v, n) => {
+        const off = takenByOthers.has(v);
+        const checked = mine.has(v) || (!item.my_qty && !all && n === 0 && !off) || (!item.my_qty && all && !off && item.versions.filter((x) => !takenByOthers.has(x)).length === 1);
+        return `<label class="pick ${off ? 'off' : ''}"><input type="${all ? 'checkbox' : 'radio'}" name="versions" value="${esc(v)}" ${checked ? 'checked' : ''} ${off ? 'disabled' : ''}>
+          <span>${esc(v)}</span><span class="when">${off ? 'Already bought' : ''}</span></label>`;
+      }).join('')}</div>
+      <p class="hint">${all ? `${name} would like ${item.versions.length === 2 ? 'both' : 'all of these'}. Tick the ones you got.` : `${name} is happy with any one.`}</p>`;
+  }
   let fields = '';
   if (gift) {
     fields = `<label><span class="lbl">Amount (optional)</span><input name="amount" type="number" step="0.01" min="0" inputmode="decimal" value="${item.my_amount ?? ''}" placeholder="Just for your records"></label>`;
@@ -721,7 +823,7 @@ function openBuy(person, item) {
       </div>
       <p class="hint" style="margin-top:-8px">${listed}. Leave blank to use the listed price.${max > 1 && others ? ` ${name} wants ${item.quantity}; ${others} already bought by others.` : max > 1 ? ` ${name} wants ${item.quantity}.` : ''}</p>`;
   }
-  const recap = [item.size ? `Size ${esc(item.size)}` : '', esc(item.variant || '')].filter(Boolean).join(' · ');
+  const recap = [item.size ? `Size ${esc(item.size)}` : '', hasVers ? '' : esc(item.variant || '')].filter(Boolean).join(' · ');
   const uncheck = item.my_qty ? {
     danger: {
       label: item.off_list ? 'Delete this gift' : gift ? 'Uncheck — I’m not giving this' : 'Uncheck — I didn’t buy this',
@@ -731,11 +833,13 @@ function openBuy(person, item) {
   } : {};
   openSheet(item.my_qty ? 'Edit your gift' : gift ? 'Giving a gift card' : 'Mark as purchased', `
     <p class="item-recap">${esc(item.name)}${recap ? `<br><span class="muted small">${recap}</span>` : ''}</p>
-    ${item.off_list ? '' : fields}${revealFieldHtml(person, item.my_reveal_at, item.off_list)}`,
+    ${verField}${item.off_list ? '' : fields}${revealFieldHtml(person, item.my_reveal_at, item.off_list)}`,
   'Save', async (fd, form) => {
     const qty = !gift && max > 1 ? Number(fd.get('qty')) : 1;
     if (!(qty >= 1 && qty <= max)) throw new Error(`Enter a number from 1 to ${max}`);
-    await api.rpc('buy_item', { p_item: item.id, p_qty: qty, p_reveal: readReveal(fd, form), p_amount: numOrNull(fd.get('amount')) });
+    const versions = hasVers ? fd.getAll('versions') : null;
+    if (hasVers && !versions.length) throw new Error('Pick which one you got');
+    await api.rpc('buy_item', { p_item: item.id, p_qty: hasVers ? versions.length : qty, p_reveal: readReveal(fd, form), p_amount: numOrNull(fd.get('amount')), p_versions: versions });
     toast(item.my_qty ? 'Gift updated' : gift ? 'Gift card recorded' : 'Marked as purchased');
     route();
   }, uncheck);
@@ -806,7 +910,7 @@ async function renderGifts(el) {
           <div class="rows">${g.rows.map((r) => `
             <button type="button" class="row" data-gift="${r.item_id}"><span class="sc ${circle(r)}" aria-hidden="true"></span>
               <div class="rmain"><div class="rt">${esc(r.item_name)}</div>
-                <div class="rs">${[status(r), r.qty > 1 ? `× ${r.qty}` : '', r.off_list ? 'Off-list' : '', r.kind === 'gift_card' ? 'Gift card' : ''].filter(Boolean).map(esc).join(' · ')}</div></div>
+                <div class="rs">${[status(r), r.versions?.length ? r.versions.join(' + ') : '', r.qty > 1 && !r.versions?.length ? `× ${r.qty}` : '', r.off_list ? 'Off-list' : '', r.kind === 'gift_card' ? 'Gift card' : ''].filter(Boolean).map(esc).join(' · ')}</div></div>
               <span class="rp">${esc(cost(r) ? money(cost(r)) : '')}</span>
               <span class="chev" aria-hidden="true">›</span></button>`).join('')}</div>
         </section>`).join('')}`
@@ -945,6 +1049,40 @@ async function onSession(session) {
   const pending = sessionStorage.getItem('pendingShare');
   if (pending) { sessionStorage.removeItem('pendingShare'); openItemSheet(null, JSON.parse(pending)); }
 }
+
+// ---------------------------------------------------------------------------
+// Updates: if a newer version has been published, refresh to it.
+// Checked on open, whenever the app comes back to the foreground, and every 30 minutes.
+// Never reloads while a sheet is open, so nothing being typed is lost.
+// ---------------------------------------------------------------------------
+async function checkForUpdate() {
+  if (window.__WISHLIST_MOCK__ || state.updating) return;
+  let latest;
+  try {
+    const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) return;
+    latest = (await r.json()).version;
+  } catch { return; }
+  if (!latest || latest === APP_VERSION) { try { sessionStorage.removeItem('wrapped-update'); } catch { /* fine */ } return; }
+  // Loop guard: if we already reloaded for this version and still got the old one
+  // (the host can take a minute to serve new files), wait for the next check.
+  try { if (sessionStorage.getItem('wrapped-update') === latest) return; } catch { /* fine */ }
+  applyUpdate(latest);
+}
+async function applyUpdate(latest) {
+  if (document.querySelector('.sheet-wrap')) { setTimeout(() => applyUpdate(latest), 3000); return; }
+  state.updating = true;
+  try { sessionStorage.setItem('wrapped-update', latest); } catch { /* fine */ }
+  toast(`Updating ${CONFIG.APP_NAME}…`);
+  try { await Promise.all((await caches.keys()).map((k) => caches.delete(k))); } catch { /* fine */ }
+  try { await (await navigator.serviceWorker?.getRegistration())?.update(); } catch { /* fine */ }
+  await Promise.all(['./', 'index.html', 'app.js', 'styles.css', 'config.js', 'manifest.webmanifest']
+    .map((u) => fetch(u, { cache: 'reload' }).catch(() => {})));
+  location.reload();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
+setInterval(checkForUpdate, 30 * 60 * 1000);
+checkForUpdate();
 
 captureShareTarget();
 if (!api) renderNotConfigured();
