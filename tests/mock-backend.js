@@ -2,7 +2,7 @@
 // Mirrors supabase/schema.sql rule for rule, so the preview behaves like the real app.
 (() => {
   const DAY = 864e5;
-  const KEY = 'wrapped-preview-v3';
+  const KEY = 'wrapped-preview-v6';
   const iso = (ms) => new Date(ms).toISOString();
   const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -13,27 +13,32 @@
       { id: 'u-mom', email: 'mom@example.com', display_name: 'Mom', birthday_month: 2, birthday_day: 18 },
       { id: 'u-sis', email: 'sister@example.com', display_name: 'Sister', birthday_month: 7, birthday_day: 2 },
       { id: 'u-step', email: 'stepmom@example.com', display_name: 'Stepmom', birthday_month: 10, birthday_day: 21 },
+      { id: 'u-dad', email: 'dad@example.com', display_name: 'Dad', birthday_month: 8, birthday_day: 30 },
+      // A list Cait keeps for someone not on the app
+      { id: 'm-ellie', email: null, display_name: 'Ellie', birthday_month: 3, birthday_day: 14, managed_by: 'u-cait', managers: [], claim_email: null },
     ];
     const shares = [
       ['u-cait', 'mom'], ['u-cait', 'sister'], ['u-cait', 'stepmom'],
       ['u-sis', 'cait'], ['u-sis', 'mom'], ['u-sis', 'stepmom'],
       ['u-mom', 'cait'], ['u-mom', 'sister'],
       ['u-step', 'cait'], ['u-step', 'sister'],
+      ['u-dad', 'cait'],   // Dad added Cait; Cait hasn't shared back yet
     ].map(([o, v], i) => ({ owner_id: o, viewer_email: `${v}@example.com`, created_at: iso(now - 90 * DAY + i) }));
+    shares.push({ owner_id: 'u-cait', viewer_email: 'aunt@example.com', invite_name: 'Auntie Jo', invited_at: iso(now - 2 * DAY), created_at: iso(now - 2 * DAY) });
     let t = now - 60 * DAY;
     const it = (owner_id, name, price, extra = {}) => ({
-      id: uid(), owner_id, name, favourite: false, size: null, variant: null, url: null, price, price_max: null, notes: null, kind: 'item',
+      id: uid(), owner_id, name, favourite: false, size: null, variant: null, versions: null, versions_mode: 'any', url: null, price, price_max: null, notes: null, kind: 'item',
       quantity: 1, created_at: iso((t += 3600e3)), removed_at: null, cleared_at: null, added_by: null, off_list_visible: true, ...extra,
     });
     const gc = (owner_id, name, notes) => it(owner_id, name, null, { kind: 'gift_card', notes });
     const promo = 'Usually promo codes — AF20 usually works';
     const items = {
       // Cait's real list
-      c1: it('u-cait', 'Essie Gel Couture Nail Polish', 12, { variant: 'Step 1 in Model Clicks (dark burgundy purple) and Sheer Fantasy (sheer light pink)', quantity: 2 }),
+      c1: it('u-cait', 'Essie Gel Couture Nail Polish', 12, { versions: ['Model Clicks (dark burgundy purple)', 'Sheer Fantasy (sheer light pink)'], versions_mode: 'all' }),
       c2: it('u-cait', 'Tangle Teezer Detangler Brush', 21, { variant: 'Hypnotic Heather' }),
       c3: it('u-cait', 'Lush Sticky Dates Shower Gel', 13, { price_max: 28 }),
       c4: it('u-cait', 'Tree Hut Shea Sugar Scrub', 12, { notes: 'About $12' }),
-      c5: it('u-cait', 'r.e.m. beauty Starlet Liquid Eyeshadow', 30, { variant: 'Fembot and Horoscope', quantity: 2 }),
+      c5: it('u-cait', 'r.e.m. beauty Starlet Liquid Eyeshadow', 30, { versions: ['Fembot', 'Horoscope'], versions_mode: 'all' }),
       c6: it('u-cait', 'House Robe', 35, { size: 'XL', variant: 'Brown' }),
       c7: it('u-cait', 'Westman Atelier Baby Cheeks Blush Stick', 65, { variant: 'Mimi', favourite: true }),
       c8: it('u-cait', 'Ole Henriksen Pout Preserve Lip Treatment', 32, { variant: 'Chai Drizzle' }),
@@ -48,7 +53,7 @@
       c17: it('u-cait', 'Gap 100% Cotton Rollneck Sweater', 102, { size: 'L', variant: 'Blue stripe', notes: 'Usually promo codes' }),
       c18: it('u-cait', 'Gap Cotton Blend Fringe Shawl Cardigan', 109, { size: 'M/L', variant: 'Medium cool brown heather', notes: 'Usually promo codes' }),
       c19: it('u-cait', 'Nintendo Joy-Con 2 (L)/(R)', 124, { variant: 'Light Purple / Light Green' }),
-      c20: it('u-cait', 'Coach Brooklyn 28 Shoulder Bag', 360, { variant: 'Brass / Maple', notes: 'Or Brass / Merlot, or Brass / Black', favourite: true }),
+      c20: it('u-cait', 'Coach Brooklyn 28 Shoulder Bag', 360, { versions: ['Brass / Maple', 'Brass / Merlot', 'Brass / Black'], versions_mode: 'any', favourite: true }),
       c21: it('u-cait', 'Birkenstock Boston', 205, { size: 'EU36', variant: 'Taupe suede', favourite: true }),
       c22: gc('u-cait', 'Amazon', 'For Kindle books'),
       c23: gc('u-cait', 'Nintendo', 'For games or the Online Membership'),
@@ -64,12 +69,20 @@
       m3: it('u-mom', 'Reading glasses chain', 28, { variant: 'Gold' }),
       t1: it('u-step', 'Salt Fat Acid Heat (cookbook)', 42),
       t2: it('u-step', 'Silk pillowcase', 65, { size: 'Queen', variant: 'Champagne' }),
+      d1: it('u-dad', 'Cast iron skillet', 60),
+      e1: it('m-ellie', 'Wooden train set', 45, { created_by: 'u-cait' }),
+      e2: it('m-ellie', 'Picture books', 20, { quantity: 3, notes: 'Anything by Jon Klassen', created_by: 'u-cait' }),
+      e3: it('m-ellie', 'Rain boots', 35, { size: 'Toddler 8', variant: 'Yellow', created_by: 'u-cait' }),
+      // Added to Sister's list since Cait last looked -> "New"
+      s6: it('u-sis', 'Linen apron', 48, { variant: 'Rust', created_at: iso(now - 2 * DAY) }),
+      s7: it('u-sis', 'Houseplant (pothos)', 22, { created_at: iso(now - DAY) }),
     };
-    const p = (item, buyer, qty, revealDays, amount = null) => ({ item_id: items[item].id, buyer_id: buyer, qty, amount, reveal_at: iso(now + revealDays * DAY), created_at: iso(now - DAY), removal_seen_at: null });
+    const p = (item, buyer, qty, revealDays, amount = null, versions = null) => ({ item_id: items[item].id, buyer_id: buyer, qty, amount, versions, reveal_at: iso(now + revealDays * DAY), created_at: iso(now - DAY), removal_seen_at: null });
     const purchases = [
       p('c2', 'u-mom', 1, -1),        // revealed: in Cait's Received box
-      p('c1', 'u-sis', 1, -5),        // revealed: 1 of 2 received
+      p('c1', 'u-sis', 1, -5, null, ['Sheer Fantasy (sheer light pink)']), // revealed: 1 of 2 shades received
       p('c6', 'u-step', 1, 29),       // secret from Cait
+      p('c5', 'u-mom', 1, 29, 30, ['Fembot']), // 1 of 2 shades, secret
       p('c22', 'u-sis', 1, 29, 50),   // gift card, secret
       p('c24', 'u-step', 1, 29),      // off-list
       p('s1', 'u-mom', 1, 29),
@@ -77,8 +90,11 @@
       p('s5', 'u-cait', 1, 29, 40),
       p('m1', 'u-cait', 1, 10),       // Mom removed it after Cait bought it -> flag
       p('t1', 'u-sis', 1, 60),
+      p('e1', 'u-mom', 1, 40),        // Mom bought from Ellie's list: Cait (who keeps it) sees it's bought
     ];
-    return { users, shares, items: Object.values(items), purchases, me: 'u-cait' };
+    // Cait last opened Sister's list 5 days ago
+    const seen = [{ viewer_id: 'u-cait', owner_id: 'u-sis', seen_at: iso(now - 5 * DAY) }];
+    return { users, shares, items: Object.values(items), purchases, seen, me: 'u-cait' };
   }
 
   let db;
@@ -89,53 +105,143 @@
   const me = () => db.me;
   const user = (id) => db.users.find((u) => u.id === id);
   const myEmail = () => user(me())?.email;
-  const canView = (owner) => db.shares.some((s) => s.owner_id === owner && s.viewer_email === myEmail());
+  const isManager = (list) => { const l = user(list); return !!(l?.managed_by && (l.managed_by === me() || (l.managers || []).some((m) => m.email === myEmail()))); };
+  const managerIds = (list) => { const l = user(list); return [l.managed_by, ...(l.managers || []).map((m) => db.users.find((u) => u.email === m.email)?.id)].filter(Boolean); };
+  const sharesTo = (owner, email) => db.shares.some((s) => s.owner_id === owner && s.viewer_email === email);
+  const canView = (owner) => sharesTo(owner, myEmail()) || isManager(owner)
+    || (!!user(owner)?.managed_by && managerIds(owner).some((m) => sharesTo(m, myEmail())));
+  const seenAt = (owner) => (db.seen || []).find((x) => x.viewer_id === me() && x.owner_id === owner)?.seen_at || iso(Date.now() - 7 * DAY);
+  const isNew = (i) => !i.added_by && i.created_at > seenAt(i.owner_id) && i.created_by !== me();
+  const transfer = (list, to) => {
+    const l = user(list); const target = user(to);
+    const emails = new Set([user(l.managed_by)?.email, ...(l.managers || []).map((m) => m.email),
+      ...db.shares.filter((s) => managerIds(list).includes(s.owner_id)).map((s) => s.viewer_email)]);
+    emails.forEach((e) => { if (e && e !== target.email && !sharesTo(to, e)) db.shares.push({ owner_id: to, viewer_email: e, created_at: iso(Date.now()) }); });
+    db.items.forEach((i) => { if (i.owner_id === list) i.owner_id = to; });
+    target.display_name ||= l.display_name;
+    if (!target.birthday_month) { target.birthday_month = l.birthday_month; target.birthday_day = l.birthday_day; }
+    db.users = db.users.filter((u) => u.id !== list);
+  };
   const item = (id) => db.items.find((i) => i.id === id);
   const now = () => Date.now();
   const sum = (arr) => arr.reduce((a, b) => a + b, 0);
   const purchasesOf = (itemId) => db.purchases.filter((p) => p.item_id === itemId);
   const active = (i) => !i.removed_at && !i.cleared_at;
   const byNewest = (a, b) => b.created_at.localeCompare(a.created_at);
+  const cap = (i) => (i.versions ? (i.versions_mode === 'all' ? i.versions.length : 1) : i.quantity);
+  const versOf = (list) => { const v = [...new Set(list.flatMap((p) => p.versions || []))]; return v.length ? v : null; };
 
   const rpcs = {
     owner_list: () => db.items.filter((i) => i.owner_id === me() && !i.added_by && active(i)).sort(byNewest).map((i) => ({
-      id: i.id, name: i.name, url: i.url, price: i.price, price_max: i.price_max, favourite: !!i.favourite, size: i.size, variant: i.variant, kind: i.kind, notes: i.notes, quantity: i.quantity, created_at: i.created_at,
+      id: i.id, name: i.name, url: i.url, price: i.price, price_max: i.price_max, favourite: !!i.favourite, size: i.size, variant: i.variant,
+      versions: i.versions || null, versions_mode: i.versions_mode || 'any', total_qty: cap(i), kind: i.kind, notes: i.notes, quantity: i.quantity, created_at: i.created_at,
       received_qty: sum(purchasesOf(i.id).filter((p) => Date.parse(p.reveal_at) <= now()).map((p) => p.qty)),
+      received_versions: versOf(purchasesOf(i.id).filter((p) => Date.parse(p.reveal_at) <= now())),
+      received_seen: i.received_seen || 0,
     })),
     viewer_list: ({ p_owner }) => {
       if (p_owner === me() || !canView(p_owner)) fail("You don't have access to this list");
       return db.items.filter((i) => i.owner_id === p_owner && active(i) && (!i.added_by || i.added_by === me() || i.off_list_visible))
         .sort(byNewest).map((i) => {
           const mine = purchasesOf(i.id).find((p) => p.buyer_id === me());
-          return { id: i.id, name: i.name, url: i.url, price: i.price, price_max: i.price_max, favourite: !!i.favourite, size: i.size, variant: i.variant, kind: i.kind, notes: i.notes, quantity: i.quantity, created_at: i.created_at,
-            purchased_qty: sum(purchasesOf(i.id).map((p) => p.qty)), my_qty: mine?.qty || 0, my_reveal_at: mine?.reveal_at || null, my_amount: mine?.amount ?? null, off_list: !!i.added_by };
+          return { id: i.id, name: i.name, url: i.url, price: i.price, price_max: i.price_max, favourite: !!i.favourite, size: i.size, variant: i.variant,
+            versions: i.versions || null, versions_mode: i.versions_mode || 'any', total_qty: cap(i), taken_versions: versOf(purchasesOf(i.id)), my_versions: mine?.versions || null,
+            kind: i.kind, notes: i.notes, quantity: i.quantity, created_at: i.created_at,
+            purchased_qty: sum(purchasesOf(i.id).map((p) => p.qty)), my_qty: mine?.qty || 0, my_reveal_at: mine?.reveal_at || null, my_amount: mine?.amount ?? null, off_list: !!i.added_by, is_new: isNew(i) };
         });
     },
-    shared_with_me: () => db.shares.filter((s) => s.viewer_email === myEmail()).map((s) => user(s.owner_id)).filter(Boolean)
-      .map((p) => ({ owner_id: p.id, display_name: p.display_name, email: p.email, birthday_month: p.birthday_month, birthday_day: p.birthday_day,
-        item_count: db.items.filter((i) => i.owner_id === p.id && !i.added_by && active(i)).length }))
+    shared_with_me: () => db.users.filter((p) => p.id !== me() && canView(p.id))
+      .map((p) => {
+        const live = db.items.filter((i) => i.owner_id === p.id && !i.added_by && active(i));
+        return { owner_id: p.id, display_name: p.display_name, email: p.email, birthday_month: p.birthday_month, birthday_day: p.birthday_day,
+          item_count: live.length, new_count: live.filter(isNew).length, managed: !!p.managed_by, i_manage: isManager(p.id),
+          managed_by_name: p.managed_by ? user(p.managed_by)?.display_name : null, shared_back: !!p.email && sharesTo(me(), p.email), share_back_dismissed: (db.dismissed || []).some((d) => d.user === me() && d.owner === p.id),
+          hidden: (db.hidden || []).some((d) => d.user === me() && d.owner === p.id), avatar_url: p.avatar_url || null };
+      })
       .sort((a, b) => (a.display_name || a.email).localeCompare(b.display_name || b.email)),
     my_shares: () => db.shares.filter((s) => s.owner_id === me()).map((s) => {
       const u = db.users.find((x) => x.email === s.viewer_email);
-      return { viewer_email: s.viewer_email, display_name: u?.display_name || null, joined: !!u };
+      return { viewer_email: s.viewer_email, display_name: u?.display_name || null, joined: !!u, invite_name: s.invite_name || null,
+        invited_at: s.invited_at || null, shares_with_me: !!u && sharesTo(u.id, myEmail()), avatar_url: u?.avatar_url || null };
     }),
-    buy_item: ({ p_item, p_qty, p_reveal, p_amount }) => {
+    hide_list: ({ p_owner, p_hidden }) => {
+      db.hidden = (db.hidden || []).filter((d) => !(d.user === me() && d.owner === p_owner));
+      if (p_hidden) db.hidden.push({ user: me(), owner: p_owner });
+    },
+    dismiss_share_back: ({ p_owner }) => { db.dismissed ||= []; if (!db.dismissed.some((d) => d.user === me() && d.owner === p_owner)) db.dismissed.push({ user: me(), owner: p_owner }); },
+    mark_seen: ({ p_owner }) => {
+      db.seen ||= [];
+      const row = db.seen.find((x) => x.viewer_id === me() && x.owner_id === p_owner);
+      if (row) row.seen_at = iso(now()); else db.seen.push({ viewer_id: me(), owner_id: p_owner, seen_at: iso(now()) });
+    },
+    suggested_name: () => db.shares.find((s) => s.viewer_email === myEmail() && s.invite_name)?.invite_name || null,
+    create_managed_list: ({ p_name, p_month, p_day }) => {
+      if (!p_name?.trim()) fail('Add their name');
+      const id = 'm-' + uid();
+      db.users.push({ id, email: null, display_name: p_name.trim(), birthday_month: p_month, birthday_day: p_day, managed_by: me(), managers: [], claim_email: null });
+      return id;
+    },
+    update_managed_list: ({ p_list, p_name, p_month, p_day }) => {
+      if (!isManager(p_list)) fail("You don't manage this list");
+      Object.assign(user(p_list), { display_name: p_name.trim(), birthday_month: p_month, birthday_day: p_day });
+    },
+    delete_managed_list: ({ p_list }) => {
+      if (user(p_list)?.managed_by !== me()) fail('Only the person who created this list can delete it');
+      const ids = new Set(db.items.filter((i) => i.owner_id === p_list).map((i) => i.id));
+      db.items = db.items.filter((i) => !ids.has(i.id)); db.purchases = db.purchases.filter((p) => !ids.has(p.item_id));
+      db.users = db.users.filter((u) => u.id !== p_list);
+    },
+    add_manager: ({ p_list, p_email }) => {
+      const l = user(p_list); if (l?.managed_by !== me()) fail('Only the person who created this list can add co-managers');
+      if (p_email === myEmail()) fail('You already manage it');
+      if (!l.managers.some((m) => m.email === p_email)) l.managers.push({ email: p_email });
+    },
+    remove_manager: ({ p_list, p_email }) => {
+      const l = user(p_list); if (l?.managed_by !== me()) fail('Only the person who created this list can change co-managers');
+      l.managers = l.managers.filter((m) => m.email !== p_email);
+    },
+    managed_list_info: ({ p_list }) => {
+      if (!isManager(p_list)) fail("You don't manage this list");
+      const l = user(p_list);
+      return [{ list_id: l.id, display_name: l.display_name, birthday_month: l.birthday_month, birthday_day: l.birthday_day, i_created: l.managed_by === me(),
+        creator_name: user(l.managed_by)?.display_name, claim_email: l.claim_email, avatar_url: l.avatar_url || null,
+        managers: l.managers.map((m) => { const u = db.users.find((x) => x.email === m.email); return { email: m.email, name: u?.display_name || null, joined: !!u }; }) }];
+    },
+    hand_off_list: ({ p_list, p_email }) => {
+      const l = user(p_list); if (l?.managed_by !== me()) fail('Only the person who created this list can hand it over');
+      if (!p_email) { l.claim_email = null; return 'cancelled'; }
+      if (p_email === myEmail() || l.managers.some((m) => m.email === p_email)) fail("That's one of the list's managers — hand it to the person it's for");
+      const u = db.users.find((x) => x.email === p_email);
+      if (u) { transfer(p_list, u.id); return 'moved'; }
+      l.claim_email = p_email; return 'pending';
+    },
+    buy_item: ({ p_item, p_qty, p_reveal, p_amount, p_versions }) => {
       const i = item(p_item);
       if (!i || !active(i)) fail('This item is no longer on the list');
       if (i.owner_id === me()) fail("You can't buy from your own list");
       if (i.added_by && i.added_by !== me()) fail('Someone already got this as an off-list gift');
       if (!canView(i.owner_id)) fail("You don't have access to this list");
       const gift = i.kind === 'gift_card';
-      const qty = gift ? 1 : p_qty;
+      let qty = gift ? 1 : p_qty;
+      let versions = null;
+      if (!gift && i.versions) {
+        versions = [...new Set(p_versions || [])];
+        if (!versions.length) fail('Pick which one you got');
+        if (!versions.every((v) => i.versions.includes(v))) fail("That version isn't on the list");
+        const taken = versOf(purchasesOf(i.id).filter((p) => p.buyer_id !== me())) || [];
+        if (i.versions_mode === 'any') { if (versions.length !== 1) fail('Pick just one'); if (taken.length) fail('Someone already got this'); }
+        else if (versions.some((v) => taken.includes(v))) fail(`Someone already got ${versions.filter((v) => taken.includes(v)).join(', ')}`);
+        qty = versions.length;
+      }
       if (!(qty >= 1)) fail('Quantity must be at least 1');
-      if (!gift) {
+      if (!gift && !i.versions) {
         const others = sum(purchasesOf(i.id).filter((p) => p.buyer_id !== me()).map((p) => p.qty));
         if (others + qty > i.quantity) fail(`Only ${Math.max(i.quantity - others, 0)} left to buy`);
       }
       const amount = p_amount ?? null;
       const mine = purchasesOf(i.id).find((p) => p.buyer_id === me());
-      if (mine) Object.assign(mine, { qty, reveal_at: p_reveal, amount });
-      else db.purchases.push({ item_id: i.id, buyer_id: me(), qty, amount, reveal_at: p_reveal, created_at: iso(now()), removal_seen_at: null });
+      if (mine) Object.assign(mine, { qty, reveal_at: p_reveal, amount, versions });
+      else db.purchases.push({ item_id: i.id, buyer_id: me(), qty, amount, versions, reveal_at: p_reveal, created_at: iso(now()), removal_seen_at: null });
     },
     unbuy_item: ({ p_item }) => {
       db.items = db.items.filter((i) => !(i.id === p_item && i.added_by === me()));
@@ -153,19 +259,25 @@
     my_purchases: () => db.purchases.filter((p) => p.buyer_id === me()).map((p) => {
       const i = item(p.item_id); const o = user(i.owner_id);
       return { item_id: i.id, item_name: i.name, item_url: i.url, price: i.price, owner_id: o.id, owner_name: o.display_name || o.email,
-        qty: p.qty, amount: p.amount ?? null, kind: i.kind, reveal_at: p.reveal_at, item_removed: !!i.removed_at, removal_seen: !!p.removal_seen_at, item_cleared: !!i.cleared_at, off_list: !!i.added_by };
+        qty: p.qty, amount: p.amount ?? null, kind: i.kind, versions: p.versions || null, reveal_at: p.reveal_at, item_removed: !!i.removed_at, removal_seen: !!p.removal_seen_at, item_cleared: !!i.cleared_at, off_list: !!i.added_by };
     }).sort((a, b) => a.reveal_at.localeCompare(b.reveal_at)),
+    ack_received: ({ p_item }) => {
+      const i = item(p_item);
+      if (!i || i.owner_id !== me() || i.added_by) fail('Item not found');
+      i.received_seen = sum(purchasesOf(i.id).filter((p) => Date.parse(p.reveal_at) <= now()).map((p) => p.qty));
+    },
     ack_removed: ({ p_item }) => { db.purchases.filter((p) => p.item_id === p_item && p.buyer_id === me()).forEach((p) => (p.removal_seen_at = iso(now()))); },
     remove_item: ({ p_item }) => {
       const i = item(p_item);
-      if (!i || i.owner_id !== me() || i.added_by || i.removed_at) fail('Item not found');
+      if (!i || (i.owner_id !== me() && !isManager(i.owner_id)) || i.added_by || i.removed_at) fail('Item not found');
       i.removed_at = iso(now());
     },
     clear_received: ({ p_item }) => {
       const i = item(p_item);
-      if (!i || i.owner_id !== me() || i.added_by || !active(i) || i.kind === 'gift_card') fail('Item not found');
-      const got = sum(purchasesOf(i.id).filter((p) => Date.parse(p.reveal_at) <= now()).map((p) => p.qty));
-      if (got < i.quantity) fail("This item hasn't been fully received yet");
+      const mgr = i && i.owner_id !== me() && isManager(i.owner_id);
+      if (!i || (i.owner_id !== me() && !mgr) || i.added_by || !active(i) || i.kind === 'gift_card') fail('Item not found');
+      const got = sum(purchasesOf(i.id).filter((p) => mgr || Date.parse(p.reveal_at) <= now()).map((p) => p.qty));
+      if (got < cap(i)) fail("This item hasn't been fully received yet");
       i.cleared_at = iso(now());
     },
   };
@@ -182,7 +294,10 @@
       await wait();
       if (!/^\d{6}$/.test(code)) fail('Token has expired or is invalid');
       let u = db.users.find((x) => x.email === email);
-      if (!u) { u = { id: 'u-' + uid(), email, display_name: null, birthday_month: null, birthday_day: null }; db.users.push(u); }
+      if (!u) {
+        u = { id: 'u-' + uid(), email, display_name: null, birthday_month: null, birthday_day: null }; db.users.push(u);
+        db.users.filter((l) => l.claim_email === email).forEach((l) => transfer(l.id, u.id));
+      }
       db.me = u.id; save(); renderBar(); authCb(session());
     },
     async signOut() { db.me = null; save(); renderBar(); authCb(null); },
@@ -190,14 +305,32 @@
     async myProfile(id) { return { ...user(id) }; },
     async updateProfile(id, f) { Object.assign(user(id), f); save(); renderBar(); },
     async addItem(f) {
-      db.items.push({ id: uid(), owner_id: me(), created_at: iso(now()), removed_at: null, cleared_at: null, added_by: null, off_list_visible: true, kind: 'item', favourite: false, size: null, variant: null, notes: null, url: null, price: null, price_max: null, ...f });
+      if (f.owner_id && f.owner_id !== me() && !isManager(f.owner_id)) fail('new row violates row-level security policy');
+      db.items.push({ id: uid(), owner_id: me(), created_by: me(), created_at: iso(now()), removed_at: null, cleared_at: null, added_by: null, off_list_visible: true, kind: 'item', favourite: false, size: null, variant: null, versions: null, versions_mode: 'any', notes: null, url: null, price: null, price_max: null, ...f });
       save();
     },
-    async updateItem(id, f) { const i = item(id); if (!i || i.owner_id !== me() || i.added_by) fail('Item not found'); Object.assign(i, f); save(); },
-    async addShare(email) {
+    async updateItem(id, f) {
+      const i = item(id); if (!i || (i.owner_id !== me() && !isManager(i.owner_id)) || i.added_by) fail('Item not found');
+      // Same as the database trigger: renaming colours in place carries purchases over
+      if (f.versions && i.versions && f.versions.length === i.versions.length) {
+        purchasesOf(i.id).forEach((p) => { if (p.versions) p.versions = p.versions.map((v) => { const k = i.versions.indexOf(v); return k >= 0 ? f.versions[k] : v; }); });
+      }
+      Object.assign(i, f); save();
+    },
+    async setAvatar(profileId, blob) {
+      if (profileId !== me() && !isManager(profileId)) fail("You can't change this photo");
+      const url = blob ? await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); }) : null;
+      user(profileId).avatar_url = url; save(); return url;
+    },
+    async sendInvite(email, kind = 'share', list = null) {
+      await wait();
+      if (kind === 'share') { const sh = db.shares.find((x) => x.owner_id === me() && x.viewer_email === email); if (!sh) fail('Add them first'); sh.invited_at = iso(now()); }
+      save(); return { sent: true, preview: true };
+    },
+    async addShare(email, name = null) {
       if (email === myEmail()) fail("That's you");
       if (db.shares.some((s) => s.owner_id === me() && s.viewer_email === email)) fail('Already shared with that email');
-      db.shares.push({ owner_id: me(), viewer_email: email, created_at: iso(now()) }); save();
+      db.shares.push({ owner_id: me(), viewer_email: email, invite_name: name || null, created_at: iso(now()) }); save();
     },
     async removeShare(_u, email) { db.shares = db.shares.filter((s) => !(s.owner_id === me() && s.viewer_email === email)); save(); },
   };
@@ -209,7 +342,7 @@
     bar.innerHTML = `
       <span class="pv-label">Preview</span>
       <label class="pv-who">As
-        <select id="pv-who">${db.users.map((u) => `<option value="${u.id}" ${u.id === db.me ? 'selected' : ''}>${(u.display_name || u.email).replace(/</g, '&lt;')}</option>`).join('')}
+        <select id="pv-who">${db.users.filter((u) => !u.managed_by).map((u) => `<option value="${u.id}" ${u.id === db.me ? 'selected' : ''}>${(u.display_name || u.email).replace(/</g, '&lt;')}</option>`).join('')}
           ${db.me ? '' : '<option selected disabled>Signed out</option>'}</select></label>
       <button type="button" id="pv-theme" title="Cycle System → Light → Dark">${themeLabel()}</button>
       <button type="button" id="pv-ff" title="Moves every reveal date 30 days earlier">+30 days</button>

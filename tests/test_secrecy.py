@@ -1,6 +1,8 @@
 """Secrecy-rule tests for the Wrapped schema, run against a local Postgres.
 
-Usage: python3 -I tests/test_secrecy.py <host-or-socket-dir> <port>
+Usage: python3 -I tests/test_secrecy.py <host-or-socket-dir> <port> [fresh|upgrade]
+  fresh   (default) load supabase/schema.sql
+  upgrade load the originally-launched schema, then supabase/migrations/*.sql in order
 Creates a throwaway database, loads the Supabase stub + schema, and checks
 every rule as real signed-in users would hit it.
 """
@@ -8,6 +10,7 @@ import sys, pathlib, datetime as dt
 import psycopg2, psycopg2.extras
 
 HOST, PORT = sys.argv[1], sys.argv[2]
+MODE = sys.argv[3] if len(sys.argv) > 3 else "fresh"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 admin = psycopg2.connect(host=HOST, port=PORT, user="postgres", dbname="postgres")
@@ -18,7 +21,13 @@ admin.cursor().execute("create database wishtest")
 su = psycopg2.connect(host=HOST, port=PORT, user="postgres", dbname="wishtest")
 su.autocommit = True
 su.cursor().execute((ROOT / "tests/supabase_stub.sql").read_text())
-su.cursor().execute((ROOT / "supabase/schema.sql").read_text())
+if MODE == "upgrade":
+    su.cursor().execute((ROOT / "tests/fixtures/schema_v1_live.sql").read_text())
+    for m in sorted((ROOT / "supabase/migrations").glob("*.sql")):  # 002, 003, ...
+        su.cursor().execute(m.read_text())
+else:
+    su.cursor().execute((ROOT / "supabase/schema.sql").read_text())
+print(f"Schema: {MODE}")
 
 def mkuser(email):
     c = su.cursor()
@@ -83,7 +92,8 @@ check("outsider sees no lists", out.q("select * from shared_with_me()") == [])
 check("can share with someone who hasn't signed up yet",
       cait.q("insert into shares(viewer_email) values ('aunt@example.com') returning 1") == [{"?column?": 1}])
 check("my_shares shows pending invite as not joined",
-      {"viewer_email": "aunt@example.com", "display_name": None, "joined": False} in cait.q("select * from my_shares()"))
+      any(r["viewer_email"] == "aunt@example.com" and r["display_name"] is None and r["joined"] is False
+          for r in cait.q("select * from my_shares()")))
 
 print("Items (incl. size, colour/version, range, favourite)")
 socks = sis.one("""insert into items(name, size, variant, url, price, quantity, favourite)
@@ -178,6 +188,169 @@ check("buyer sees both in gift history", {str(blanket), str(secret)} <= {k for k
 check("cannot add off-list gift for a list you can't see", step.fails("select add_off_list_gift(%s,'x',null,1,1,%s,true)", (U['mom'], future)))
 cait.q("select unbuy_item(%s)", (secret,))
 check("undoing an off-list gift deletes it", str(secret) not in mylist(cait))
+
+print("Several colours/versions")
+check("versions need quantity 1", sis.fails("insert into items(name, versions, versions_mode, quantity) values ('x', '{a,b}', 'all', 2)"))
+check("versions need 2+ entries", sis.fails("insert into items(name, versions) values ('x', '{a}')"))
+both = sis.one("insert into items(name, price, versions, versions_mode) values ('Eyeshadow', 30, '{Fembot,Horoscope}', 'all') returning id")
+anyb = sis.one("insert into items(name, price, versions, versions_mode) values ('Shoulder bag', 360, '{Maple,Merlot,Black}', 'any') returning id")
+v = vlist(step, "sister")
+check("'all' item needs 2 purchases, 'any' item needs 1", v[str(both)]["total_qty"] == 2 and v[str(anyb)]["total_qty"] == 1)
+check("must say which version", step.fails("select buy_item(%s, 1, %s)", (both, future)))
+check("unknown version rejected", step.fails("select buy_item(%s, 1, %s, null, '{Purple}')", (both, future)))
+mom.q("select buy_item(%s, 1, %s, null, '{Fembot}')", (both, future))
+check("others see which versions are taken (not who)", vlist(step, "sister")[str(both)]["taken_versions"] == ["Fembot"])
+check("can't buy a version someone else got", step.fails("select buy_item(%s, 1, %s, null, '{Fembot}')", (both, future)))
+step.q("select buy_item(%s, 1, %s, 12, '{Horoscope}')", (both, future))
+v = vlist(cait, "sister")[str(both)]
+check("'all' item done when every version bought", v["purchased_qty"] == 2 and sorted(v["taken_versions"]) == ["Fembot", "Horoscope"])
+check("nothing left for a third buyer", cait.fails("select buy_item(%s, 1, %s, null, '{Horoscope}')", (both, future)))
+check("'any' item: can't pick two", cait.fails("select buy_item(%s, 1, %s, null, '{Maple,Merlot}')", (anyb, future)))
+cait.q("select buy_item(%s, 1, %s, 340, '{Merlot}')", (anyb, past))
+check("'any' item: one purchase completes it", step.fails("select buy_item(%s, 1, %s, null, '{Black}')", (anyb, future)))
+check("buyer sees their own version", vlist(cait, "sister")[str(anyb)]["my_versions"] == ["Merlot"])
+check("gift history shows the version", mylist(cait)[str(anyb)]["versions"] == ["Merlot"])
+o = olist(sis)
+check("holder sees nothing for unrevealed versions", o[str(both)]["received_qty"] == 0 and o[str(both)]["received_versions"] is None)
+check("holder sees which version arrived after reveal (never who)", o[str(anyb)]["received_versions"] == ["Merlot"] and o[str(anyb)]["received_qty"] == 1)
+sis.q("select clear_received(%s)", (anyb,))
+check("revealed 'any' item can be cleared", str(anyb) not in olist(sis))
+check("buyer can switch their version", (mom.q("select buy_item(%s, 1, %s, null, '{Fembot}')", (both, future)) is not None))
+print("Clearing partly-received wishes; renaming colours")
+duo = sis.one("insert into items(name, price, versions, versions_mode) values ('Polish', 12, '{Model Clicks (dark),Sheer Fantasy (pink)}', 'all') returning id")
+step.q("select buy_item(%s, 1, %s, null, '{Sheer Fantasy (pink)}')", (duo, past))
+o = olist(sis)[str(duo)]
+check("partly received shows 1 arrived, nothing cleared yet", o["received_qty"] == 1 and o["received_seen"] == 0)
+sis.q("update items set versions = '{Model Clicks,Sheer Fantasy}' where id = %s", (duo,))
+check("rename in place: purchase follows the new name", olist(sis)[str(duo)]["received_versions"] == ["Sheer Fantasy"])
+check("renamed colour still shows as taken to others", vlist(cait, "sister")[str(duo)]["taken_versions"] == ["Sheer Fantasy"])
+check("can't buy the renamed colour again", cait.fails("select buy_item(%s, 1, %s, null, '{Sheer Fantasy}')", (duo, future)))
+sis.q("select ack_received(%s)", (duo,))
+o = olist(sis)[str(duo)]
+check("holder can clear the arrived colour; wish stays on the list", o["received_seen"] == 1 and o["received_qty"] == 1)
+check("others can't clear someone else's Received", step.fails("select ack_received(%s)", (duo,)))
+cait.q("select buy_item(%s, 1, %s, null, '{Model Clicks}')", (duo, future))
+check("clearing never reveals unrevealed gifts", olist(sis)[str(duo)]["received_qty"] == 1)
+
+print("New items")
+first = vlist(step, "sister")
+check("first visit: items from the past week are new", all(r["is_new"] for r in first.values() if not r["off_list"]))
+step.q("select mark_seen(%s)", (U['sister'],))
+check("after opening, nothing is new", not any(r["is_new"] for r in vlist(step, "sister").values()))
+fresh_item = sis.one("insert into items(name) values ('Fresh thing') returning id")
+v = vlist(step, "sister")
+check("only the newly added item is new", [k for k, r in v.items() if r["is_new"]] == [str(fresh_item)])
+check("People shows 1 new for Sister",
+      [r["new_count"] for r in step.q("select * from shared_with_me()") if r["display_name"] == "Sister"] == [1])
+su.cursor().execute("update items set created_at = now() - interval '30 days' where id = %s", (fresh_item,))
+check("old items aren't new on a first visit", not vlist(mom, "sister")[str(fresh_item)]["is_new"])
+out.q("select mark_seen(%s)", (U['sister'],))
+def sql1(q, a=()):
+    c = su.cursor(); c.execute(q, a); return c.fetchone()
+check("can't mark a list seen you can't view", sql1("select count(*) from list_seen where viewer_id = %s", (U['outsider'],))[0] == 0)
+
+print("People hub")
+sb = {r["display_name"]: r["shared_back"] for r in step.q("select * from shared_with_me()") if not r["managed"]}
+check("shared_with_me flags who I haven't shared back with", sb == {"Cait": False, "Sister": False})
+step.q("insert into shares(viewer_email, invite_name) values ('cait@example.com', 'Cait')")
+check("share back in one tap (by the owner's email)",
+      [r["shared_back"] for r in step.q("select * from shared_with_me()") if r["display_name"] == "Cait"] == [True])
+check("my_shares: shares_with_me true for someone who shares with me",
+      {r["viewer_email"]: r["shares_with_me"] for r in cait.q("select * from my_shares()")}["sister@example.com"] is True)
+cait.q("update shares set invite_name = 'Auntie Jo' where viewer_email = 'aunt@example.com'")
+ctx = cait.q("select * from claim_invite_send('aunt@example.com')")
+check("invite context: inviter + invitee names", ctx and ctx[0]["inviter_name"] == "Cait" and ctx[0]["invitee_name"] == "Auntie Jo" and ctx[0]["invitee_joined"] is False)
+check("invite email rate-limited", cait.fails("select * from claim_invite_send('aunt@example.com')"))
+check("can't email someone you haven't added", cait.fails("select * from claim_invite_send('stranger@example.com')"))
+check("anon can't send invites", anon.fails("select * from claim_invite_send('aunt@example.com')"))
+U["aunt"] = mkuser("aunt@example.com"); aunt = As("aunt")
+check("new sign-up: suggested name from the invite", aunt.one("select suggested_name()") == "Auntie Jo")
+check("Cait shows up for aunt to add back", [r["shared_back"] for r in aunt.q("select * from shared_with_me()")] == [False])
+
+print("Managed lists")
+ellie = cait.one("select create_managed_list('Ellie', 6, 2)")
+check("creator manages it", cait.one("select is_manager(%s)", (ellie,)) is True)
+toy = cait.one("insert into items(owner_id, name, price) values (%s, 'Toy train', 40) returning id", (ellie,))
+check("manager can add + edit items", cait.q("update items set price = 45 where id = %s returning 1", (toy,)) == [{"?column?": 1}])
+check("outsider can't add items to it", out.fails("insert into items(owner_id, name) values (%s, 'x')", (ellie,)))
+check("viewer (not manager) can't edit its items", mom.q("update items set price = 1 where id = %s returning 1", (toy,)) == [])
+row = [r for r in mom.q("select * from shared_with_me()") if r["owner_id"] and str(r["owner_id"]) == str(ellie)]
+check("anyone who sees Cait's list sees Ellie's (inherited)", len(row) == 1 and row[0]["managed"] and not row[0]["i_manage"] and row[0]["managed_by_name"] == "Cait")
+check("stepmom (sees Cait's list) sees Ellie's", any(str(r["owner_id"]) == str(ellie) for r in step.q("select * from shared_with_me()")))
+check("outsider doesn't see it", out.fails("select * from viewer_list(%s)", (ellie,)) and out.q("select * from profiles where id = %s", (ellie,)) == [])
+check("only creator adds co-managers", mom.fails("select add_manager(%s, 'mom@example.com')", (ellie,)))
+cait.q("select add_manager(%s, 'sister@example.com')", (ellie,))
+check("co-manager can edit", sis.q("update items set notes = 'wooden' where id = %s returning 1", (toy,)) == [{"?column?": 1}])
+own = sis.one("insert into items(owner_id, name) values (%s, 'Puzzle') returning id", (ellie,))
+nv = {str(r["id"]): r["is_new"] for r in sis.q("select * from viewer_list(%s)", (ellie,))}
+check("items a manager adds aren't 'new' to them, but are to others",
+      nv[str(own)] is False and {str(r["id"]): r["is_new"] for r in mom.q("select * from viewer_list(%s)", (ellie,))}[str(own)] is True)
+mom.q("select buy_item(%s, 1, %s)", (toy, future))
+check("managers see what's been bought (even before reveal)", sis.q("select purchased_qty from viewer_list(%s) where id = %s", (ellie, toy))[0]["purchased_qty"] == 1)
+check("managers never see who bought it", "buyer_id" not in sis.q("select * from viewer_list(%s)", (ellie,))[0])
+check("manager can't read purchases table rows of others", cait.q("select * from purchases where item_id = %s", (toy,)) == [])
+check("viewer can't clear it", mom.fails("select clear_received(%s)", (toy,)))
+check("co-manager can't delete the list", sis.fails("select delete_managed_list(%s)", (ellie,)))
+check("can't hand it to a manager", cait.fails("select hand_off_list(%s, 'sister@example.com')", (ellie,)))
+check("outsider can't rename it", out.fails("select update_managed_list(%s, 'Hacked', null, null)", (ellie,)))
+info = cait.q("select * from managed_list_info(%s)", (ellie,))[0]
+check("manage info lists co-managers", info["i_created"] and info["managers"][0]["email"] == "sister@example.com" and info["managers"][0]["joined"])
+check("viewer can't read manage info", mom.fails("select * from managed_list_info(%s)", (ellie,)))
+check("co-manager invite email allowed", len(cait.q("select * from claim_invite_send('sister@example.com', 'manager', %s)", (ellie,))) == 1)
+
+print("Hand-off")
+check("hand-off pending until they sign in", cait.one("select hand_off_list(%s, 'ellie@example.com')", (ellie,)) == "pending")
+check("hand-off invite email allowed", len(cait.q("select * from claim_invite_send('ellie@example.com', 'handoff', %s)", (ellie,))) == 1)
+U["ellie"] = mkuser("ellie@example.com"); el = As("ellie")
+o = olist(el)
+check("on sign-in the list is theirs", str(toy) in o and el.one("select display_name from profiles where id = auth.uid()") == "Ellie")
+check("birthday carried over", el.one("select birthday_month from profiles where id = auth.uid()") == 6)
+check("and the surprise holds: unrevealed purchase hidden", o[str(toy)]["received_qty"] == 0)
+check("old managed list is gone", sql1("select count(*) from profiles where id = %s", (ellie,))[0] == 0)
+viewers = sorted(r["viewer_email"] for r in el.q("select * from my_shares()"))
+check("sharing kept: managers + everyone who could see it", set(["cait@example.com", "sister@example.com", "mom@example.com", "stepmom@example.com"]) <= set(viewers))
+check("ex-managers now just viewers (no edits)", cait.q("update items set price = 1 where id = %s returning 1", (toy,)) == [])
+check("buyer's record follows the item", [r["owner_name"] for r in mom.q("select * from my_purchases()") if str(r["item_id"]) == str(toy)] == ["Ellie"])
+gramps = mom.one("select create_managed_list('Grandpa')")
+mom.q("insert into items(owner_id, name) values (%s, 'Slippers')", (gramps,))
+check("hand-off to an existing account moves at once", mom.one("select hand_off_list(%s, 'outsider@example.com')", (gramps,)) == "moved"
+      and [r["name"] for r in out.q("select * from owner_list()")] == ["Slippers"])
+tmp = cait.one("select create_managed_list('Temp')")
+cait.q("select delete_managed_list(%s)", (tmp,))
+check("creator can delete a managed list", not any(str(r["owner_id"]) == str(tmp) for r in cait.q("select * from shared_with_me()")))
+check("can't create a managed list signed out", anon.fails("select create_managed_list('x')"))
+
+print("Photos")
+URL = lambda who: f"https://abc.supabase.co/storage/v1/object/public/avatars/{who}/1700.jpg"
+cait.q("select set_avatar(%s, %s)", (U['cait'], URL(U['cait'])))
+check("set your own photo", cait.one("select avatar_url from profiles where id = auth.uid()") == URL(U['cait']))
+check("photo shows for people who see your list", [r["avatar_url"] for r in mom.q("select * from shared_with_me()") if r["display_name"] == "Cait"] == [URL(U['cait'])])
+check("can't set someone else's photo", step.fails("select set_avatar(%s, %s)", (U['cait'], URL(U['cait']))))
+check("photo must be in your own folder", cait.fails("select set_avatar(%s, %s)", (U['cait'], URL(U['mom']))))
+check("photo must come from storage", cait.fails("select set_avatar(%s, 'https://evil.example/x.jpg')", (U['cait'],)))
+kid = cait.one("select create_managed_list('Kiddo')")
+check("manager can set a kept list's photo", cait.q("select set_avatar(%s, %s)", (kid, URL(kid))) is not None
+      and cait.q("select avatar_url from managed_list_info(%s)", (kid,))[0]["avatar_url"] == URL(kid))
+check("viewer of a kept list can't change its photo", mom.fails("select set_avatar(%s, %s)", (kid, URL(kid))))
+check("storage folder rule: own folder yes, others no", cait.one("select can_edit_avatar(%s)", (U['cait'],)) and not step.one("select can_edit_avatar(%s)", (U['cait'],)))
+cait.q("select set_avatar(%s, null)", (U['cait'],))
+check("remove photo", cait.one("select avatar_url from profiles where id = auth.uid()") is None)
+
+print("No thanks + hide")
+dad_list = U['sister']   # stepmom sees Sister's list but doesn't share back
+check("can say no thanks to sharing back", step.q("select dismiss_share_back(%s)", (dad_list,)) is not None
+      and [r["share_back_dismissed"] for r in step.q("select * from shared_with_me()") if str(r["owner_id"]) == dad_list] == [True])
+check("no thanks doesn't share anything", [r["shared_back"] for r in step.q("select * from shared_with_me()") if str(r["owner_id"]) == dad_list] == [False])
+step.q("select hide_list(%s, true)", (dad_list,))
+check("hide someone's list", [r["hidden"] for r in step.q("select * from shared_with_me()") if str(r["owner_id"]) == dad_list] == [True])
+check("hiding doesn't touch their sharing (they're not told)", sis.one("select count(*) from shares where owner_id = auth.uid() and viewer_email = 'stepmom@example.com'") == 1)
+check("hidden list still opens if needed", len(step.q("select * from viewer_list(%s)", (dad_list,))) > 0)
+check("hide is per person (Cait's view unchanged)", [r["hidden"] for r in cait.q("select * from shared_with_me()") if str(r["owner_id"]) == dad_list] == [False])
+step.q("select hide_list(%s, false)", (dad_list,))
+check("bring it back", [r["hidden"] for r in step.q("select * from shared_with_me()") if str(r["owner_id"]) == dad_list] == [False])
+check("can't hide a list you can't see", out.fails("select hide_list(%s, true)", (U['sister'],)))
+check("can't no-thanks a list you can't see", out.fails("select dismiss_share_back(%s)", (U['sister'],)))
+check("anon can't hide", anon.fails("select hide_list(%s, true)", (U['sister'],)))
 
 print("Undo + anon")
 cait.q("select buy_item(%s, 1, %s)", (book, future))
