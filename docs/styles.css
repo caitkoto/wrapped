@@ -395,7 +395,7 @@ img.av { object-fit: cover; background: var(--surface2); border: 1px solid var(-
 .conn-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .nudge { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 14px; margin: -4px 0 14px;
   border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--butter) var(--wash), var(--surface)); font-size: 14px; line-height: 20px; }
-.pick.person-pick { align-items: center; gap: 10px; }
+.pick.person-pick { align-items: center; gap: 10px; justify-content: flex-start; }
 .pick.person-pick .when { margin-left: auto; }
 
 /* Home screen step */

@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 
 // Bump with tools/bump_version.py on every release. Must match docs/version.json.
-const APP_VERSION = '2026.11.28-10';
+const APP_VERSION = '2026.11.28-11';
 
 // ---------------------------------------------------------------------------
 // Data layer. All secrecy is enforced in the database; this just calls it.
@@ -697,6 +697,9 @@ async function renderOnboarding(step = 1) {
 // (newest first) whenever a release has something people should know about.
 // ---------------------------------------------------------------------------
 const WHATS_NEW = [
+  { version: '2026.11.28-11', title: 'New in Wrapped', items: [
+    ['peach', 'mine', 'Lists for someone on Wrapped', 'Making a list for someone who’s already in your People? Pick them when you create it and they’re asked to accept it right away. No email to type.'],
+  ] },
   { version: '2026.11.28-10', title: 'New in Wrapped', items: [
     ['peach', 'mine', 'Link a list to its person', 'If someone you keep a list for is on Wrapped, link it to their account. They can add and edit wishes. You keep helping and still see what’s bought, and they never do.'],
     ['sage', 'family', 'You decide who keeps your list', 'If someone keeps a list for you, you’ll be asked to accept it first. Anyone new who wants to help keep it needs your OK, and you can remove anyone from Manage on your Wishlist.'],
@@ -1167,20 +1170,71 @@ function openConnection(c) {
   });
 }
 
-function openNewManaged() {
-  openSheet('A list for someone else', `
-    <p class="hint" style="margin-top:0">For a child, a partner, or anyone who won't keep their own. You keep it up to date. Everyone who can see your wishlist can see this one too, and you see what's been bought (never by whom).</p>
-    <p class="hint">If they're on ${esc(CONFIG.APP_NAME)}, link the list to their account after you make it, so what's bought stays a surprise for them.</p>
-    <label><span class="lbl">Their name</span><input name="name" required maxlength="60" placeholder="e.g. Ellie"></label>
-    ${birthdayFields({}).replace('your birthday', 'their birthday')}`,
+// A list for someone else. Pick someone already in your People (they're asked to accept, and it becomes
+// their Wishlist), or make one for someone not on the app (optionally with their email for later).
+async function openNewManaged() {
+  const linkedAlready = new Set((state.people || []).filter((p) => p.i_manage && p.linked && p.email).map((p) => p.email));
+  const conns = (await loadConnections()).filter((c) => c.joined && !c.kept && c.email && !linkedAlready.has(c.email));
+  const onApp = conns.length > 0;
+  const form = openSheet('A list for someone else', `
+    <div class="lbl">Who's it for?</div>
+    <div class="seg" role="radiogroup">
+      <label><input type="radio" name="who" value="app" ${onApp ? 'checked' : ''}>Someone on ${esc(CONFIG.APP_NAME)}</label>
+      <label><input type="radio" name="who" value="off" ${onApp ? '' : 'checked'}>Not on ${esc(CONFIG.APP_NAME)}</label>
+    </div>
+    <div data-pane="app" ${onApp ? '' : 'hidden'}>
+      <p class="hint" style="margin-top:0">For a partner who's on ${esc(CONFIG.APP_NAME)} but won't keep their own list. They're asked to accept. Once they do, it's their Wishlist: they can add wishes too, but never see what's been bought. You keep it up to date and see what's bought (never by whom), and everyone who can see your list can see theirs.</p>
+      ${conns.length ? `<div class="picks">${conns.map((c) => `
+        <label class="pick person-pick"><input type="radio" name="person" value="${esc(c.email)}">
+          ${avatar({ display_name: c.name, email: c.email, avatar_url: c.avatar_url }, c.owner_id || c.email, 'sm')}<span>${esc(c.name || c.email)}</span></label>`).join('')}</div>`
+        : '<p class="hint">No one in your People yet.</p>'}
+      <p class="hint">Not listed? Add them to your People first.</p>
+      <button type="button" class="btn block" data-newperson>+ Add someone new</button>
+    </div>
+    <div data-pane="off" ${onApp ? 'hidden' : ''}>
+      <p class="hint" style="margin-top:0">For a child, or anyone not on ${esc(CONFIG.APP_NAME)}. You keep it up to date. Everyone who can see your wishlist can see this one too, and you see what's been bought (never by whom).</p>
+      <label><span class="lbl">Their name</span><input name="name" maxlength="60" placeholder="e.g. Ellie"></label>
+      ${birthdayFields({}).replace('your birthday', 'their birthday')}
+      <label><span class="lbl">Their email (optional)</span><input type="email" name="email" inputmode="email" autocomplete="off" placeholder="If they might join one day"></label>
+      <p class="hint" style="margin-top:-6px">If they sign up with it, they're asked to accept the list as their own. Until then, they can't see it or what's been bought from it.</p>
+    </div>`,
   'Create list', async (fd) => {
-    const name = fd.get('name').trim();
-    if (!name) throw new Error('Add their name');
-    const b = readBirthday(fd);
-    const id = await api.rpc('create_managed_list', { p_name: name, p_month: b.birthday_month, p_day: b.birthday_day });
-    toast(`${name}'s list is ready — add their first wish`);
+    let id, name, email = null;
+    if (fd.get('who') === 'app') {
+      email = fd.get('person');
+      if (!email) throw new Error('Pick who it’s for');
+      const c = conns.find((x) => x.email === email);
+      name = (c?.name || email.split('@')[0]).trim();
+      id = await api.rpc('create_managed_list', { p_name: name, p_month: null, p_day: null });
+    } else {
+      name = fd.get('name').trim();
+      if (!name) throw new Error('Add their name');
+      email = fd.get('email').trim().toLowerCase() || null;
+      if (email && !email.includes('@')) throw new Error('Check their email');
+      if (email && email === state.profile.email) throw new Error("That's you");
+      const b = readBirthday(fd);
+      id = await api.rpc('create_managed_list', { p_name: name, p_month: b.birthday_month, p_day: b.birthday_day });
+    }
+    const first = firstName({ display_name: name });
+    if (email) {
+      let r;
+      try { r = await api.rpc('link_list', { p_list: id, p_email: email }); }
+      catch (e) { toast(`${first}'s list is ready, but asking them didn't work: ${errMsg(e)}. Try again from Manage.`, true); }
+      if (r === 'asked') toast(`${first}'s list is ready. They'll be asked to accept it on their Wishlist.`);
+      else if (r === 'invited') { const sent = await trySendInvite(email, 'handoff', id); if (sent !== null) toast(sent ? `${first}'s list is ready. We emailed them an invite.` : `${first}'s list is ready`); }
+    } else toast(`${first}'s list is ready — add their first wish`);
     await loadPeople();
     location.hash = `#/family/${id}`;
+  });
+  const panes = form.querySelectorAll('[data-pane]');
+  form.addEventListener('change', (e) => {
+    if (e.target.name !== 'who') return;
+    panes.forEach((p) => { p.hidden = p.dataset.pane !== e.target.value; });
+  });
+  form.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-newperson]')) return;
+    form.closest('.sheet-wrap').remove();
+    openAddPerson({}, () => openNewManaged());
   });
 }
 
@@ -1218,7 +1272,7 @@ async function renderFamily(el) {
         <div class="rows">${managing.map(personRow).join('')}</div></section>` : ''}
     <button class="btn block dashed" data-newmanaged>+ Make a list for someone else (a child, a partner…)</button>`;
   el.onclick = async (e) => {
-    if (e.target.closest('[data-newmanaged]')) return openNewManaged();
+    if (e.target.closest('[data-newmanaged]')) return guard(() => openNewManaged());
     if (e.target.closest('[data-addperson]')) return openAddPerson();
     const sb = e.target.closest('[data-shareback]');
     if (sb) { sb.disabled = true; if (await guard(() => api.addShare(sb.dataset.shareback), 'Shared — they can see your wishlist now')) route(); else sb.disabled = false; return; }
@@ -1361,7 +1415,8 @@ async function renderPerson(el, ownerId) {
   if (!state.people.some((p) => p.owner_id === ownerId)) await loadPeople();
   const person = state.people.find((p) => p.owner_id === ownerId);
   if (!person) throw new Error("You don't have access to this list");
-  const items = await api.rpc('viewer_list', { p_owner: ownerId });
+  const [items, linkInfo] = await Promise.all([api.rpc('viewer_list', { p_owner: ownerId }),
+    person.i_manage && person.managed ? api.rpc('managed_list_info', { p_list: ownerId }).then((r) => r[0]).catch(() => null) : null]);
   // Keep New tags for the rest of this visit to the app, even though the list is now marked as seen.
   const sticky = (state.sticky ||= {})[ownerId] ||= new Set();
   items.forEach((i) => { if (i.is_new) sticky.add(i.id); i.is_new = sticky.has(i.id); });
@@ -1416,7 +1471,10 @@ async function renderPerson(el, ownerId) {
       </div>`;
   };
   const subBits = [bdayText(person),
-    keep ? (person.linked ? `Linked to ${esc(name)}’s account · you see what’s bought, ${esc(name)} doesn’t` : 'Kept by you · you see what’s bought')
+    keep ? (person.linked ? `Linked to ${esc(name)}’s account · you see what’s bought, ${esc(name)} doesn’t`
+      : linkInfo?.link_state === 'pending' ? `Waiting for ${esc(name)} to accept · you see what’s bought`
+      : linkInfo?.link_state === 'declined' ? `${esc(name)} said no thanks · you see what’s bought`
+      : 'Kept by you · you see what’s bought')
       : person.managed ? `Kept by ${esc(firstName({ display_name: person.managed_by_name }))}`
       : person.linked && !person.direct ? `Hidden from ${esc(name)} · ${esc(firstName({ display_name: person.managed_by_name }))} helps keep it` : `Hidden from ${esc(name)}`,
     newCount ? `${newCount} new since you last looked` : ''];

@@ -198,7 +198,7 @@ Sign-in codes already go through Brevo (step 4). Invites use Brevo too, but thro
 
 ## Lists for someone else
 
-For a child, or a partner who won't keep their own. **People → + Make a list for someone else**.
+For a child, or a partner who won't keep their own. **People → + Make a list for someone else**, then choose **Someone on Wrapped** (pick them from your People; they're asked to accept straight away) or **Not on Wrapped** (name, birthday, optional email for if they join later).
 - You add and edit their wishes. You see what's been bought (never by whom), and once something's fully bought you can **Given — clear it** (not once it's linked, below).
 - Everyone who can see your wishlist can see theirs, and can buy from it.
 - **Manage** (top of their list): name, birthday, photo; add **co-managers** by email (they get an invite). Anyone who can see a co-manager's list can see it too.
@@ -288,6 +288,7 @@ For every update, in this order:
 | 2026.11.28-8 | Sharing managed in Settings; text invites; photo cropping; co-managers picked from your people; "No thanks" and hide a list; sign-up adds photo + home-screen step; centred New tag | `005_hide_and_no_thanks.sql` (after 004) |
 | 2026.11.28-9 | "New in Wrapped" popup after updates (shows once per device); automatic releases | none |
 | 2026.11.28-10 | Linked lists replace hand-off: "Who's this list for?" asks the person to accept; they approve and can remove co-managers; confirm pop-ups in DM Sans | `006_linked_lists.sql` + redeploy the `send-invite` function (new link-email wording) |
+| 2026.11.28-11 | Create a list for someone by picking them from your People (asks them to accept right away); optional email for people not on the app; list page shows "Waiting for … to accept" | none |
 
 ## What's new popup
 

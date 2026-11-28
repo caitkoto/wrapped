@@ -2,7 +2,7 @@
 // Mirrors supabase/schema.sql rule for rule, so the preview behaves like the real app.
 (() => {
   const DAY = 864e5;
-  const KEY = 'wrapped-preview-v8';
+  const KEY = 'wrapped-preview-v9';
   const iso = (ms) => new Date(ms).toISOString();
   const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -19,8 +19,6 @@
       { id: 'u-dad', email: 'dad@example.com', display_name: 'Dad', birthday_month: 8, birthday_day: 30 },
       // A list Cait keeps for someone not on the app
       { id: 'm-ellie', email: null, display_name: 'Ellie', birthday_month: 3, birthday_day: 14, managed_by: 'u-cait', managers: [], claim_email: null },
-      // Jenna keeps Jamie's list but hasn't linked it to his account yet
-      { id: 'm-jamie', email: null, display_name: 'Jamie', birthday_month: 1, birthday_day: 25, managed_by: 'u-sis', managers: [], claim_email: null },
     ];
     const shares = [
       ['u-cait', 'mom'], ['u-cait', 'jenna'], ['u-cait', 'stepmom'], ['u-cait', 'tyler'],
@@ -82,9 +80,6 @@
       y2: it('u-tyler', 'Bike repair stand', 160, { created_by: 'u-cait', favourite: true }),
       y3: it('u-tyler', 'Hot sauce sampler', 35, { created_by: 'u-cait' }),
       y4: gc('u-tyler', 'Steam', 'For games'),
-      j1: it('m-jamie', 'Golf balls (dozen)', 45, { variant: 'Pro V1', created_by: 'u-sis' }),
-      j2: it('m-jamie', 'Fleece quarter-zip', 80, { size: 'M', variant: 'Navy', created_by: 'u-sis' }),
-      j3: it('m-jamie', 'Coffee grinder', 120, { created_by: 'u-sis' }),
       // Added to Sister's list since Cait last looked -> "New"
       s6: it('u-sis', 'Linen apron', 48, { variant: 'Rust', created_at: iso(now - 2 * DAY) }),
       s7: it('u-sis', 'Houseplant (pothos)', 22, { created_at: iso(now - DAY) }),
@@ -105,7 +100,6 @@
       p('e1', 'u-mom', 1, 40),        // Mom bought from Ellie's list: Cait (who keeps it) sees it's bought
       p('y2', 'u-mom', 1, 29),        // Mom bought from Tyler's list: Cait sees it; Tyler doesn't
       p('y3', 'u-sis', 1, 29),
-      p('j2', 'u-mom', 1, 29),        // Mom bought from Jamie's list: unlinked, so Jamie can still see it's bought
     ];
     // Cait last opened Sister's list 5 days ago
     const seen = [{ viewer_id: 'u-cait', owner_id: 'u-sis', seen_at: iso(now - 5 * DAY) }];

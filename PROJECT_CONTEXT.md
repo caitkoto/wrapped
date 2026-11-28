@@ -2,7 +2,7 @@
 
 Read this first. It's written so any AI assistant (or person) can pick up this project cold: what it is, how it's built, how it ships, what's been decided and why, and how Cait likes to work. `README.md` is the step-by-step setup and troubleshooting guide; this file is the "why" and the map.
 
-Last updated: 2026-11-28 (app version 2026.11.28-10).
+Last updated: 2026-11-28 (app version 2026.11.28-11).
 
 ---
 
@@ -20,12 +20,12 @@ Last updated: 2026-11-28 (app version 2026.11.28-10).
 - The holder **never** sees a purchase before its reveal date, and **never** sees who bought it. Other viewers see that something is bought, never by whom.
 - This is enforced in the database (row-level security + security-definer functions), not just hidden in the UI.
 
-## 2. Features (as of 2026.11.28-10)
+## 2. Features (as of 2026.11.28-11)
 
 - **Wishlist:** items or gift cards; size; colour/version, or several versions with "I'd like all of these" vs "Any one is fine"; link; price or price range; quantity; notes; favourite star. Grouped into price bands (Under $30 / $30–$99 / $100–$199 / $200+ / Gift cards). **Received** box shows revealed gifts (including partial receipts) with Clear.
 - **People:** lists you can see, "Added you" share-back prompt (Share mine / No thanks), **New** tags on wishes added since your last visit (first visit: past 7 days), **+ Add** a person (invite by email or text), **Lists you keep**.
 - **Lists for someone else (managed lists):** for a child, or a partner who won't keep their own. Creator + chosen co-managers edit it; managers see what's bought (never by whom); anyone who can see a manager's list can see it.
-- **Linked lists ("Who's this list for?"):** a managed list can be linked to the person's own account. They must accept (request on their Wishlist); from the moment they're asked they can't see it as a shopper, even if they decline. Once accepted it becomes their Wishlist (holder rules: no purchases, never who); the keepers stay on as co-managers who edit and see what's bought, and viewers keep seeing it through them. The person approves any new co-manager and can remove anyone (Manage on Wishlist, or Settings › Sharing). Replaced "hand over" in 2026.11.28-10. Family use case: Cait and Jenna keep lists for their husbands Tyler and Jamie, who are on the app only to see their wife's list.
+- **Linked lists ("Who's this list for?"):** a managed list can be linked to the person's own account. They must accept (request on their Wishlist); from the moment they're asked they can't see it as a shopper, even if they decline. Once accepted it becomes their Wishlist (holder rules: no purchases, never who); the keepers stay on as co-managers who edit and see what's bought, and viewers keep seeing it through them. The person approves any new co-manager and can remove anyone (Manage on Wishlist, or Settings › Sharing). Replaced "hand over" in 2026.11.28-10. Since 2026.11.28-11 the create sheet asks "Who's it for?" first: pick someone from your People (request sent on create) or someone not on the app (optional email for later); linking from Manage still works. Family use case: Cait and Jenna keep lists for their husbands Tyler and Jamie, who are on the app only to see their wife's list.
 - **Buying:** mark bought with reveal date, quantity, which version(s), price actually paid; uncheck/edit; off-list gifts (recorded so others don't double up; holder never sees them); gift cards can have multiple givers.
 - **Gifts tab:** everything you've bought, by person, with totals; flags when a holder removed something you'd bought.
 - **Settings:** profile (name, birthday, photo with drag/zoom crop), **Sharing** (everyone you're connected to, both directions: resend invite, share yours, stop sharing, hide their list, Remove = stop sharing + hide), appearance (system/light/dark), home-screen help.
