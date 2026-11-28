@@ -116,6 +116,7 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
 - Direct and structured: bullets, explicit tradeoffs, answer first. No time estimates unless asked.
 - Preview first; ship only on "ship it".
 - Her local Wrapped folder always matches GitHub 1:1: get access to it before pushing, pull after (see section 4).
+- **At the start of every Wrapped thread, request access to `~/Documents/Projects/Wrapped` (and delete permission for it) straight away**, so she only has to press Allow. Code lives in GitHub and that folder only; don't add copies of repo files to the claude.ai Project.
 - Don't ask her for things you can find yourself; ask once for everything genuinely missing.
 - Personal files live in `~/Documents` (this project: `~/Documents/Projects/Wrapped`), never left in Downloads. Credentials go in My Drive › DrivePasswordStorage.
 - Never send email or messages on her behalf.
@@ -136,7 +137,7 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
 
 | Path | What |
 |---|---|
-| `PROJECT_CONTEXT.md` | This file. The claude.ai Project holds a copy of the repo under `Wrapped/wrapped/` (a snapshot, so it can lag); GitHub is the source of truth. |
+| `PROJECT_CONTEXT.md` | This file. Also kept as `claude/PROJECT_CONTEXT.md` in the claude.ai Project (updated on every push). No other repo files belong in the Project; GitHub is the source of truth. |
 | `README.md` | Setup guide (steps 1–8), automatic releases, troubleshooting, update log. |
 | `docs/` | The app: `index.html`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `version.json`, `config.js`, `icons/`. |
 | `supabase/schema.sql` | Full current schema for a fresh install. |
