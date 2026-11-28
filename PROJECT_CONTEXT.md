@@ -65,8 +65,8 @@ Last updated: 2026-11-28 (app version 2026.11.28-10).
 ## 5. Testing
 
 Run against a local Postgres 16 (see README "For developers"):
-- `tests/test_secrecy.py <host> <port> fresh|upgrade` — privacy rules as real signed-in users (155 checks). `upgrade` loads the originally launched schema (`tests/fixtures/schema_v1_live.sql`) plus every migration, i.e. the live database's path.
-- `tests/test_api_calls.mjs` — the app's real data-layer code (extracted from `docs/app.js`) through the official supabase-js client, with requests translated to SQL; also runs `send-invite` with a fake Brevo (83 checks). `SCHEMA_MODE=upgrade` for the live path.
+- `tests/test_secrecy.py <host> <port> fresh|upgrade` — privacy rules as real signed-in users (196 checks). `upgrade` loads the originally launched schema (`tests/fixtures/schema_v1_live.sql`) plus every migration, i.e. the live database's path.
+- `tests/test_api_calls.mjs` — the app's real data-layer code (extracted from `docs/app.js`) through the official supabase-js client, with requests translated to SQL; also runs `send-invite` with a fake Brevo (106 checks). `SCHEMA_MODE=upgrade` for the live path.
 - Screens are checked with Playwright screenshots of the preview, light and dark.
 
 ## 6. Design system
@@ -106,6 +106,7 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
 - `apply_migrations.sh` needs the **session pooler** URL; a password with symbols must be URL-encoded (use letters and numbers).
 - The service worker caches per version; always bump the version or phones may keep old files.
 - `.github/` files are fine to edit on GitHub; some local tools refuse to write into `.github` folders.
+- `send-invite` isn't deployed by the Deploy workflow. When `supabase/functions/send-invite/index.ts` changes, paste it into the Supabase dashboard (Edge Functions › send-invite) and deploy. Last changed in 2026.11.28-10 (link-email wording).
 
 ## 10. How Cait works
 
@@ -125,6 +126,7 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
 - True "remove" that deletes someone's share to you (see Decisions).
 - Update the GitHub Actions in `deploy.yml` to Node 24 versions (current ones run with a deprecation warning).
 - Re-check the What's new copy whenever features change.
+- **Google sign-in (parked 2026-11-28, Cait may revisit).** Feasible and free (Supabase Google provider, personal Google Cloud project, no DB changes). Open risks: iPhone home-screen app may finish a redirect sign-in in Safari instead of the app (prefer Google's in-page button + `signInWithIdToken`, test on a real iPhone); shares are keyed by email, so a Google account with a different email lands in an empty account (keep email codes as fallback); consent screen shows the supabase.co address unless a paid custom domain is added. First check whether people are actually being asked for codes often — if so, the fix may be session persistence, not OAuth.
 
 ## 12. File map
 
