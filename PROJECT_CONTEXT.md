@@ -58,7 +58,10 @@ Last updated: 2026-11-28 (app version 2026.11.28-10).
    - Database changes go in a new numbered file in `supabase/migrations/`, and `supabase/schema.sql` is updated to match (fresh installs).
    - Run the tests (below), commit, push to `main`.
 3. **Deploy workflow** (`.github/workflows/deploy.yml`): runs `tools/apply_migrations.sh` (each migration exactly once, recorded in `wrapped_meta.migrations`), then publishes `docs/` to Pages. The site only publishes if the database step succeeds.
-4. Afterwards, refresh Cait's local copy (`~/Documents/Projects/Wrapped/wrapped`) so it matches GitHub 1:1.
+4. **Cait's local folder must always match GitHub 1:1** (`~/Documents/Projects/Wrapped/wrapped`, a git clone of `caitkoto/wrapped`). This is a standing requirement, not a nice-to-have:
+   - **Before pushing any commit**, check that this thread can reach that folder. If it can't, request access to `~/Documents/Projects/Wrapped` in the thread first (and delete permission for it, which git needs to replace files and clear its lock files). Don't push until you have it, unless Cait says to.
+   - **After every push**, run `git pull --ff-only` there and confirm `git rev-parse HEAD` equals `origin/main` and `git status` is clean. Tell Cait if it isn't.
+   - Never edit, commit or reset in that folder in ways that make it differ from GitHub. Changes go through the repo and get pulled down.
 
 **Access:** Claude pushes via Cait's Callia GitHub user, which is a collaborator on `caitkoto/wrapped` (Claude GitHub app installed on the `caitkoto` account). Pushing publishes to everyone immediately, so only push on an explicit "ship it". The GitHub secret `SUPABASE_DB_URL` holds the **session pooler** connection string (GitHub runners are IPv4-only; the direct connection is IPv6).
 
@@ -112,6 +115,7 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
 
 - Direct and structured: bullets, explicit tradeoffs, answer first. No time estimates unless asked.
 - Preview first; ship only on "ship it".
+- Her local Wrapped folder always matches GitHub 1:1: get access to it before pushing, pull after (see section 4).
 - Don't ask her for things you can find yourself; ask once for everything genuinely missing.
 - Personal files live in `~/Documents` (this project: `~/Documents/Projects/Wrapped`), never left in Downloads. Credentials go in My Drive › DrivePasswordStorage.
 - Never send email or messages on her behalf.
@@ -132,7 +136,7 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
 
 | Path | What |
 |---|---|
-| `PROJECT_CONTEXT.md` | This file. |
+| `PROJECT_CONTEXT.md` | This file. The claude.ai Project holds a copy of the repo under `Wrapped/wrapped/` (a snapshot, so it can lag); GitHub is the source of truth. |
 | `README.md` | Setup guide (steps 1–8), automatic releases, troubleshooting, update log. |
 | `docs/` | The app: `index.html`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `version.json`, `config.js`, `icons/`. |
 | `supabase/schema.sql` | Full current schema for a fresh install. |
