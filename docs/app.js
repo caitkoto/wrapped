@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 
 // Bump with tools/bump_version.py on every release. Must match docs/version.json.
-const APP_VERSION = '2026.11.28-11';
+const APP_VERSION = '2026.12.08-1';
 
 // ---------------------------------------------------------------------------
 // Data layer. All secrecy is enforced in the database; this just calls it.
@@ -697,6 +697,9 @@ async function renderOnboarding(step = 1) {
 // (newest first) whenever a release has something people should know about.
 // ---------------------------------------------------------------------------
 const WHATS_NEW = [
+  { version: '2026.12.08-1', title: 'New in Wrapped', items: [
+    ['rose', 'mine', 'Got it, or changed your mind?', 'When you remove a wish, say whether you got it or just don’t want it anymore. If you got it, you can say who it was from. Whoever bought it gets a heads-up if theirs might be a duplicate. You still never see what’s been bought.'],
+  ] },
   { version: '2026.11.28-11', title: 'New in Wrapped', items: [
     ['peach', 'mine', 'Lists for someone on Wrapped', 'Making a list for someone who’s already in your People? Pick them when you create it and they’re asked to accept it right away. No email to type.'],
   ] },
@@ -806,7 +809,7 @@ async function refreshFlags() {
     const [rows, people, reqs] = await Promise.all([api.rpc('my_purchases'), api.rpc('shared_with_me'), api.rpc('my_requests').catch(() => [])]);
     const mb = document.querySelector('.tabbar [data-tab=mine] .dot-badge');
     if (mb) { mb.hidden = !reqs.length; mb.title = `${reqs.length} waiting on you`; }
-    const n = rows.filter((r) => r.item_removed && !r.removal_seen).length;
+    const n = rows.filter(needsLook).length;
     const b = document.querySelector('.tabbar [data-tab=gifts] .dot-badge');
     if (b) { b.hidden = !n; b.title = `${n} to look at`; }
     // Someone shares with you but can't see yours (and you haven't said no thanks): a dot on People.
@@ -815,7 +818,7 @@ async function refreshFlags() {
     if (sb) { sb.hidden = !back; sb.title = `${back} ${back === 1 ? 'person shares' : 'people share'} with you but can't see your list`; }
     if (n && !state.flagToastShown && !location.hash.startsWith('#/gifts') && !state.whatsNew && !document.querySelector('.sheet-wrap')) {
       state.flagToastShown = true;
-      toast(`${n === 1 ? 'An item you bought was' : `${n} items you bought were`} removed from a wishlist — see Gifts`);
+      toast(`${n === 1 ? 'A gift you bought needs' : `${n} gifts you bought need`} a look — see Gifts`);
     }
   } catch { /* non-critical */ }
 }
@@ -917,9 +920,59 @@ function openItemSheet(item = null, prefill = {}, forPerson = null) {
     const home = forPerson ? `#/family/${forPerson.owner_id}` : '#/mine';
     if ((location.hash || '#/mine') === home) route(); else location.hash = home;
   }, item ? {
-    danger: { label: `Remove from ${forPerson ? whose : 'wishlist'}`, ask: `Remove "${item.name}" from ${whose}?`, run: async () => { await api.rpc('remove_item', { p_item: item.id }); toast('Removed'); route(); } },
+    danger: { label: `Remove from ${forPerson ? whose : 'wishlist'}`, run: () => openRemoveSheet(item, forPerson) },
   } : {});
   wireKindToggle(form);
+}
+
+// Removing a wish asks why. "Got it" can say who gave it, which tells whoever bought it whether theirs
+// was the one (received early) or a likely duplicate. Nothing about purchases ever shows on this side:
+// the sheet and the confirmation look the same whatever was bought.
+async function openRemoveSheet(item, forPerson = null) {
+  const listId = forPerson ? forPerson.owner_id : state.session.user.id;
+  const them = forPerson ? esc(firstName(forPerson)) : null;
+  const givers = await api.rpc('list_givers', { p_list: listId }).catch(() => []);
+  const all = totalQty(item);
+  const multi = !isGift(item) && !item.versions?.length && all > 1;
+  const pick = (name, value, label, checked = false) =>
+    `<label class="pick"><input type="radio" name="${name}" value="${value}" ${checked ? 'checked' : ''}><span>${label}</span></label>`;
+  const me = state.session.user.id;
+  const form = openSheet(`Remove ${forPerson ? `from ${them}'s list` : 'from your wishlist'}`, `
+    <p class="item-recap">${esc(item.name)}</p>
+    <div class="lbl">Why are you removing it?</div>
+    <div class="picks" role="radiogroup">
+      ${pick('why', 'received', forPerson ? `${them} got it` : 'I got it')}
+      ${pick('why', 'unwanted', forPerson ? `${them} doesn't want it anymore` : "I don't want it anymore")}
+    </div>
+    <div data-show="received" hidden>
+      ${multi ? `<label><span class="lbl">How many did ${forPerson ? 'they' : 'you'} get?</span>
+        <input name="qty" type="number" min="1" max="${all}" value="${all}" inputmode="numeric"></label>` : ''}
+      <div class="lbl">Who gave it to ${forPerson ? them : 'you'}? <span class="muted">Optional</span></div>
+      <div class="picks" role="radiogroup">
+        ${givers.map((g) => pick('from', g.id, g.id === me ? 'You' : esc(firstName({ display_name: g.name })))).join('')}
+        ${pick('from', 'self', forPerson ? `${them} bought it` : 'I bought it myself')}
+        ${pick('from', 'other', 'Someone else')}
+        ${pick('from', '', 'Skip', true)}
+      </div>
+      <p class="hint">If someone else had bought it too, they'll get a heads-up that theirs may be a duplicate. ${forPerson ? 'Nobody is told who gave it.' : "You won't see anything about what's been bought."}</p>
+    </div>
+    <p class="hint" data-show="unwanted" hidden>It comes off ${forPerson ? `${them}'s list` : 'your list'}. If anyone had bought it, they'll get a heads-up so they can return or exchange it.</p>`,
+  'Remove', async (fd) => {
+    const why = fd.get('why');
+    if (!why) throw new Error('Pick why you’re removing it');
+    const qty = multi && why === 'received' ? Math.min(Math.max(Number(fd.get('qty')) || all, 1), all) : null;
+    const res = await api.rpc('remove_item', { p_item: item.id, p_reason: why, p_from: why === 'received' ? fd.get('from') || null : null, p_qty: qty });
+    toast(why === 'unwanted' ? 'Removed' : res === 'partial' ? `Marked ${qty} as received · ${all - qty} still on the list` : 'Marked as received');
+    route();
+  });
+  const sync = () => {
+    const why = form.querySelector('input[name=why]:checked')?.value;
+    form.querySelectorAll('[data-show]').forEach((el) => { el.hidden = el.dataset.show !== why; });
+    const q = Number(form.querySelector('input[name=qty]')?.value);
+    form.querySelector('[type=submit]').textContent = why === 'received' ? (multi && q && q < all ? `Mark ${q} as received` : 'Mark as received') : 'Remove';
+  };
+  form.addEventListener('change', sync);
+  form.addEventListener('input', sync);
 }
 
 // The people who help keep your own list: you decide who stays.
@@ -1621,29 +1674,46 @@ function openOffList(person) {
 // ---------------------------------------------------------------------------
 // Gifts — everything I've bought, grouped by person
 // ---------------------------------------------------------------------------
+// What happened to a gift after the person changed their list. Never says who else gave something.
+const needsLook = (r) => r.outcome && r.outcome !== 'delivered' && !r.removal_seen;
+function giftNotice(r) {
+  const n = esc(firstName({ display_name: r.owner_name })); const x = `“${esc(r.item_name)}”`;
+  return {
+    elsewhere: [`${n} already got ${x} elsewhere`, 'You’d marked it purchased, so yours may be a duplicate. You might want to return or exchange it.'],
+    unsure: [`${n} marked ${x} as received`, 'They didn’t say who it was from. If you haven’t given yours yet, it may be a duplicate.'],
+    unwanted: [`${n} doesn’t want ${x} anymore`, 'You’d marked it purchased. If you can, return or exchange it.'],
+    partial_elsewhere: [`${n} already got some of ${x}`, `Only ${r.still_wanted} still wanted, and you’d marked ${r.qty}. Check you’re not doubling up.`],
+    removed: [`${n} removed ${x}`, `You'd marked ${r.qty > 1 ? `${r.qty} as` : 'it'} purchased. Your record is kept below.`],
+  }[r.outcome];
+}
+
 async function renderGifts(el) {
   const [rows] = await Promise.all([api.rpc('my_purchases'), state.people.length ? null : loadPeople().catch(() => {})]);
-  const flags = rows.filter((r) => r.item_removed && !r.removal_seen);
+  const flags = rows.filter(needsLook);
   const byPerson = new Map();
   rows.forEach((r) => { if (!byPerson.has(r.owner_id)) byPerson.set(r.owner_id, { name: r.owner_name, rows: [] }); byPerson.get(r.owner_id).rows.push(r); });
   // What you actually paid if you entered it, otherwise the listed price × quantity.
   const cost = (r) => (r.amount != null ? Number(r.amount) : r.kind === 'gift_card' ? 0 : r.price ? Number(r.price) * r.qty : 0);
   const spend = (list) => list.reduce((s, r) => s + cost(r), 0);
   const now = new Date();
-  const secret = rows.filter((r) => !r.item_removed && !r.item_cleared && new Date(r.reveal_at) > now);
+  const secret = rows.filter((r) => !r.item_removed && !r.item_cleared && r.outcome !== 'delivered' && new Date(r.reveal_at) > now);
   const status = (r) => {
+    if (r.outcome === 'delivered') return 'They got it from you';
+    if (r.outcome === 'elsewhere') return 'Possible duplicate';
+    if (r.outcome === 'unsure') return 'They marked it received';
+    if (r.outcome === 'unwanted') return 'No longer wanted';
     if (r.item_removed) return 'Removed from their list';
     if (r.item_cleared) return 'Received';
     if (new Date(r.reveal_at) > now) return `Secret until ${shortDate(r.reveal_at)}`;
     return `Revealed ${shortDate(r.reveal_at)}`;
   };
-  const circle = (r) => (r.item_removed ? 'partial' : r.item_cleared || new Date(r.reveal_at) <= now ? 'done' : 'mine');
+  const circle = (r) => (r.outcome === 'delivered' ? 'done' : r.item_removed ? 'partial' : r.item_cleared || new Date(r.reveal_at) <= now ? 'done' : 'mine');
 
   el.innerHTML = `
     <header class="page-head"><div><h1>Gifts</h1><div class="sub">Everything you've bought, by person</div></div></header>
     ${flags.length ? `<section class="panel t-honey"><header class="ph"><h2>Needs a look</h2></header><div class="rows">${flags.map((r) => `
-      <div class="row"><div class="rmain"><div class="rt">${esc(firstName({ display_name: r.owner_name }))} removed “${esc(r.item_name)}”</div>
-        <div class="rs" style="white-space:normal">You'd marked ${r.qty > 1 ? `${r.qty} as` : 'it'} purchased. Your record is kept below.</div></div>
+      <div class="row"><div class="rmain"><div class="rt" style="white-space:normal">${giftNotice(r)[0]}</div>
+        <div class="rs" style="white-space:normal">${giftNotice(r)[1]}</div></div>
         <button class="btn text" data-ack="${r.item_id}">Got it</button></div>`).join('')}</div></section>` : ''}
     ${rows.length ? `
       <section class="panel pad">
@@ -1678,12 +1748,16 @@ async function openGiftEdit(r) {
   if (!state.people.some((p) => p.owner_id === r.owner_id)) await loadPeople();
   const person = state.people.find((p) => p.owner_id === r.owner_id);
   let item = null;
-  if (person && !r.item_removed && !r.item_cleared) {
+  if (person && !r.item_removed && !r.item_cleared && r.outcome !== 'delivered') {
     try { item = (await api.rpc('viewer_list', { p_owner: r.owner_id })).find((i) => i.id === r.item_id); } catch { /* list no longer shared */ }
   }
   if (item) return openBuy(person, item);
   // Item is gone from their list (removed, received, or no longer shared): only the record can be cleared.
-  const why = r.item_removed ? 'They removed it from their list' : r.item_cleared ? 'They’ve received it' : 'Their list is no longer shared with you';
+  const why = r.outcome === 'delivered' ? 'They said they got it from you'
+    : r.outcome === 'elsewhere' ? 'They already got it elsewhere, so yours may be a duplicate'
+    : r.outcome === 'unsure' ? 'They marked it received without saying who from'
+    : r.outcome === 'unwanted' ? 'They don’t want it anymore'
+    : r.item_removed ? 'They removed it from their list' : r.item_cleared ? 'They’ve received it' : 'Their list is no longer shared with you';
   openSheet('Your gift', `
     <p class="item-recap">${esc(r.item_name)}<br><span class="muted small">For ${esc(r.owner_name)} · ${why}.</span></p>
     <p class="hint">There's nothing left to change on their side. You can keep it in Gifts or take it out.</p>`,

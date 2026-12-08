@@ -2,7 +2,7 @@
 
 Read this first. It's written so any AI assistant (or person) can pick up this project cold: what it is, how it's built, how it ships, what's been decided and why, and how Cait likes to work. `README.md` is the step-by-step setup and troubleshooting guide; this file is the "why" and the map.
 
-Last updated: 2026-11-28 (app version 2026.11.28-11).
+Last updated: 2026-12-08 (app version 2026.12.08-1).
 
 ---
 
@@ -20,14 +20,15 @@ Last updated: 2026-11-28 (app version 2026.11.28-11).
 - The holder **never** sees a purchase before its reveal date, and **never** sees who bought it. Other viewers see that something is bought, never by whom.
 - This is enforced in the database (row-level security + security-definer functions), not just hidden in the UI.
 
-## 2. Features (as of 2026.11.28-11)
+## 2. Features (as of 2026.12.08-1)
 
 - **Wishlist:** items or gift cards; size; colour/version, or several versions with "I'd like all of these" vs "Any one is fine"; link; price or price range; quantity; notes; favourite star. Grouped into price bands (Under $30 / $30–$99 / $100–$199 / $200+ / Gift cards). **Received** box shows revealed gifts (including partial receipts) with Clear.
 - **People:** lists you can see, "Added you" share-back prompt (Share mine / No thanks), **New** tags on wishes added since your last visit (first visit: past 7 days), **+ Add** a person (invite by email or text), **Lists you keep**.
 - **Lists for someone else (managed lists):** for a child, or a partner who won't keep their own. Creator + chosen co-managers edit it; managers see what's bought (never by whom); anyone who can see a manager's list can see it.
 - **Linked lists ("Who's this list for?"):** a managed list can be linked to the person's own account. They must accept (request on their Wishlist); from the moment they're asked they can't see it as a shopper, even if they decline. Once accepted it becomes their Wishlist (holder rules: no purchases, never who); the keepers stay on as co-managers who edit and see what's bought, and viewers keep seeing it through them. The person approves any new co-manager and can remove anyone (Manage on Wishlist, or Settings › Sharing). Replaced "hand over" in 2026.11.28-10. Since 2026.11.28-11 the create sheet asks "Who's it for?" first: pick someone from your People (request sent on create) or someone not on the app (optional email for later); linking from Manage still works. Family use case: Cait and Jenna keep lists for their husbands Tyler and Jamie, who are on the app only to see their wife's list.
 - **Buying:** mark bought with reveal date, quantity, which version(s), price actually paid; uncheck/edit; off-list gifts (recorded so others don't double up; holder never sees them); gift cards can have multiple givers.
-- **Gifts tab:** everything you've bought, by person, with totals; flags when a holder removed something you'd bought.
+- **Removing a wish asks why (2026.12.08-1):** "I got it" or "I don't want it anymore". "Got it" optionally asks who gave it (everyone who can see the list, listed alike, plus "I bought it myself", "Someone else", Skip) and, for quantities, how many; a partial "got it" lowers the quantity and the rest stays on the list. Versioned wishes and gift cards are marked received whole. The holder's screen and confirmation are the same whatever was bought.
+- **Gifts tab:** everything you've bought, by person, with totals. "Needs a look" tells buyers what happened after the person changed their list: got it from you (received early, no flag), got it elsewhere (possible duplicate; never says from whom, "bought it myself" counts as elsewhere), marked received without saying who, doesn't want it anymore, removed (older removals with no reason), or got some of a quantity and you're doubling up.
 - **Settings:** profile (name, birthday, photo with drag/zoom crop), **Sharing** (everyone you're connected to, both directions: resend invite, share yours, stop sharing, hide their list, Remove = stop sharing + hide), appearance (system/light/dark), home-screen help.
 - **Sign-up:** 1) name, photo, birthday → 2) how it works → 3) add to home screen (iPhone/Android steps) → 4) share your list (shows who already added you).
 - **"New in Wrapped" popup** once per device after a release with notes (`WHATS_NEW` in `docs/app.js`).
@@ -47,7 +48,7 @@ Last updated: 2026-11-28 (app version 2026.11.28-11).
 
 **Data access pattern:** the browser uses the public (publishable) key. Every read of someone else's data goes through `security definer` SQL functions (`viewer_list`, `shared_with_me`, `owner_list`, `my_purchases`, etc.) that enforce the secrecy rules. Direct table access is column-limited and RLS-restricted. The project has Supabase's default privileges revoked, so **every new function needs an explicit `grant execute ... to authenticated`** (and `revoke ... from public, anon`).
 
-**Key tables:** `profiles` (people and managed lists), `shares` (owner → viewer email), `items`, `purchases`, `list_managers`, `list_seen` (New tags), `list_prefs` (hidden / no-thanks, per viewer). Release bookkeeping lives in the private schema `wrapped_meta.migrations`.
+**Key tables:** `profiles` (people and managed lists), `shares` (owner → viewer email), `items` (incl. `removal_reason`), `purchases`, `item_receipts` (what the person says they got and from whom; no direct access, only through functions; a purchase from the named giver counts as settled and stops counting toward what's left), `list_managers`, `list_seen` (New tags), `list_prefs` (hidden / no-thanks, per viewer). Release bookkeeping lives in the private schema `wrapped_meta.migrations`.
 
 ## 4. How changes ship (the workflow)
 
@@ -68,8 +69,8 @@ Last updated: 2026-11-28 (app version 2026.11.28-11).
 ## 5. Testing
 
 Run against a local Postgres 16 (see README "For developers"):
-- `tests/test_secrecy.py <host> <port> fresh|upgrade` — privacy rules as real signed-in users (196 checks). `upgrade` loads the originally launched schema (`tests/fixtures/schema_v1_live.sql`) plus every migration, i.e. the live database's path.
-- `tests/test_api_calls.mjs` — the app's real data-layer code (extracted from `docs/app.js`) through the official supabase-js client, with requests translated to SQL; also runs `send-invite` with a fake Brevo (106 checks). `SCHEMA_MODE=upgrade` for the live path.
+- `tests/test_secrecy.py <host> <port> fresh|upgrade` — privacy rules as real signed-in users (222 checks). `upgrade` loads the originally launched schema (`tests/fixtures/schema_v1_live.sql`) plus every migration, i.e. the live database's path.
+- `tests/test_api_calls.mjs` — the app's real data-layer code (extracted from `docs/app.js`) through the official supabase-js client, with requests translated to SQL; also runs `send-invite` with a fake Brevo (112 checks). `SCHEMA_MODE=upgrade` for the live path.
 - Screens are checked with Playwright screenshots of the preview, light and dark.
 
 ## 6. Design system
@@ -89,6 +90,7 @@ Run against a local Postgres 16 (see README "For developers"):
 - **Linked lists over hand-off (2026.11.28-10):** the person a list is for gets holder rules automatically, rather than a per-co-manager "can see purchases" switch. A switch could be set wrong and spoil a surprise, and the person could already see the list through the keeper's list anyway. Consent both ways: the person accepts the link and approves new co-managers, so nobody can be signed up as someone's keeper without their OK. Removing a keeper is silent and cuts off people who only saw the list through them. Co-managers can't rename the person, change their photo, or clear gifts early (that would give the gift away). Data: `profiles.claim_email` + `link_state` (pending/declined) on the managed list; `list_managers.pending` / `added_by` for co-managers on a real person's list.
 - **Brevo** replaced Gmail SMTP for sign-in codes (Gmail timed out with HTTP 504 and messages never arrived).
 - **Invite function deployed by hand** (it rarely changes) instead of giving GitHub a Supabase access token that could manage the whole account.
+- **Removal reasons (2026.12.08-1):** the buyer is told, never the holder, because telling the holder "that's a duplicate" would reveal a purchase. Duplicate notices say "elsewhere", never who gave it (viewers never learn who bought what). Notices are in-app only for now; Cait is open to emailing buyers about suspected duplicates or "doesn't want it anymore" later. A buyer whose gift was settled can't overwrite that record by buying again (use an off-list gift).
 - **Version scheme** `YYYY.MM.DD-N`; the auto-refresh and What's new popup key off it.
 
 ## 8. Accounts and where secrets live
@@ -128,6 +130,7 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
   - **Several lists per person:** where they live in the app (Wishlist tab with list switcher? People?), who sees each one (inherit both owners' viewers, or choose per list), and how People, Gifts and New tags group them.
   - **Likely data shape:** a list entity separate from a person (`lists` with `list_owners`), items keyed by list instead of person, with existing profiles migrated to one default list each. Touches every secrecy function and test.
 
+- Email buyers about a suspected duplicate or a wish that's no longer wanted (today it's an in-app Gifts notice only).
 - True "remove" that deletes someone's share to you (see Decisions).
 - Update the GitHub Actions in `deploy.yml` to Node 24 versions (current ones run with a deprecation warning).
 - Re-check the What's new copy whenever features change.

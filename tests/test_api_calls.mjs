@@ -24,7 +24,7 @@ psql('postgres', 'drop database if exists apitest; create database apitest;');
 psql('apitest', readFileSync(ROOT + 'tests/supabase_stub.sql', 'utf8'));
 if (process.env.SCHEMA_MODE === 'upgrade') {
   psql('apitest', readFileSync(ROOT + 'tests/fixtures/schema_v1_live.sql', 'utf8'));
-  for (const f of ['002_versions.sql', '003_received_and_renames.sql', '004_people_managed_new.sql', '005_hide_and_no_thanks.sql', '006_linked_lists.sql']) psql('apitest', readFileSync(ROOT + 'supabase/migrations/' + f, 'utf8'));
+  for (const f of ['002_versions.sql', '003_received_and_renames.sql', '004_people_managed_new.sql', '005_hide_and_no_thanks.sql', '006_linked_lists.sql', '007_removal_reasons.sql']) psql('apitest', readFileSync(ROOT + 'supabase/migrations/' + f, 'utf8'));
 } else psql('apitest', readFileSync(ROOT + 'supabase/schema.sql', 'utf8'));
 console.log(`Schema: ${process.env.SCHEMA_MODE || 'fresh'}`);
 const mk = (email) => psql('apitest', `insert into auth.users(email) values ('${email}') returning id;`);
@@ -152,6 +152,12 @@ console.log('Editing, removing, clearing');
 await tryIt('rpc unbuy_item (uncheck)', () => cait.rpc('unbuy_item', { p_item: gel.id }));
 await tryIt('rpc remove_item', () => sis.rpc('remove_item', { p_item: sweater.id }));
 await tryIt('rpc ack_removed', () => cait.rpc('ack_removed', { p_item: sweater.id }));
+const givers = await tryIt('rpc list_givers', () => sis.rpc('list_givers', { p_list: U.sis }));
+check('list_givers returns people who can see the list', givers?.some((g) => g.id === U.cait && g.name));
+const removed = await tryIt('rpc remove_item with reason + giver', () => sis.rpc('remove_item', { p_item: bag.id, p_reason: 'received', p_from: U.cait, p_qty: null }));
+check('remove_item answers removed', removed === 'removed');
+const told = await tryIt('my_purchases after "got it from you"', () => cait.rpc('my_purchases'));
+check('buyer sees it was received from them', told?.find((g) => g.item_id === bag.id)?.outcome === 'delivered');
 await tryIt('rpc ack_received', () => sis.rpc('ack_received', { p_item: polish.id }));
 await tryIt('updateItem: rename colours in place', () => sis.updateItem(polish.id, { versions: ['Model Clicks (dark)', 'Sheer Fantasy (pink)'] }));
 err = null; try { await sis.rpc('clear_received', { p_item: card.id }); } catch (e) { err = e.message; }

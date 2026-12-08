@@ -1,6 +1,6 @@
 // Network-first service worker: always tries for the latest version, falls back
 // to the cached copy when offline. Only caches this site's own files.
-const CACHE = 'wrapped-2026.11.28-11'; // bumped by tools/bump_version.py
+const CACHE = 'wrapped-2026.12.08-1'; // bumped by tools/bump_version.py
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

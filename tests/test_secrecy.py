@@ -416,6 +416,63 @@ check("can't hide a list you can't see", out.fails("select hide_list(%s, true)",
 check("can't no-thanks a list you can't see", out.fails("select dismiss_share_back(%s)", (U['sister'],)))
 check("anon can't hide", anon.fails("select hide_list(%s, true)", (U['sister'],)))
 
+print("Removal reasons (got it / don't want it) and what buyers are told")
+givers = sorted(r["name"] for r in sis.q("select * from list_givers(%s)", (U['sister'],)))
+check("holder's giver choices = everyone who can see the list", givers == ["Cait", "Mom", "Stepmom"])
+check("viewer can't list givers for someone else's list", cait.fails("select * from list_givers(%s)", (U['sister'],)))
+check("outsider can't list givers", out.fails("select * from list_givers(%s)", (U['sister'],)))
+check("holder can't read receipts directly", sis.fails("select * from item_receipts"))
+mk = lambda name, qty=1: sis.one("insert into items(name, quantity) values (%s, %s) returning id", (name, qty))
+scarf, candle, lamp, pen, plant, bowl = (mk(n) for n in ["Scarf", "Candle", "Lamp", "Pen", "Plant", "Bowl"])
+mom.q("select buy_item(%s, 1, %s)", (scarf, future))
+cait.q("select buy_item(%s, 1, %s)", (candle, future))
+step.q("select buy_item(%s, 1, %s)", (lamp, future))
+cait.q("select buy_item(%s, 1, %s)", (pen, future))
+step.q("select buy_item(%s, 1, %s)", (plant, future))
+results = [
+  sis.one("select remove_item(%s, 'received', %s)", (scarf, U['mom'])),    # Mom gave it: received early
+  sis.one("select remove_item(%s, 'received', %s)", (candle, U['mom'])),   # Cait bought it, Mom gave one: duplicate
+  sis.one("select remove_item(%s, 'received', 'self')", (lamp,)),          # bought it herself: duplicate
+  sis.one("select remove_item(%s, 'received', null)", (pen,)),             # skipped
+  sis.one("select remove_item(%s, 'unwanted')", (plant,)),
+  sis.one("select remove_item(%s, 'received', %s)", (bowl, U['cait'])),    # nobody bought it
+]
+check("holder gets the same answer whatever was bought", set(results) == {"removed"})
+check("named giver who bought it: received early", mylist(mom)[str(scarf)]["outcome"] == "delivered")
+c = mylist(cait)[str(candle)]
+check("someone else named: buyer told possible duplicate, flag unseen", c["outcome"] == "elsewhere" and c["removal_seen"] is False)
+check("'I bought it myself' counts as elsewhere", mylist(step)[str(lamp)]["outcome"] == "elsewhere")
+check("skipped: buyer told it was marked received", mylist(cait)[str(pen)]["outcome"] == "unsure")
+check("don't want it: buyer told", mylist(step)[str(plant)]["outcome"] == "unwanted")
+check("giver who didn't buy gets no record", str(bowl) not in mylist(cait) and str(candle) not in mylist(mom))
+check("removed items leave viewers' lists", not {str(scarf), str(candle), str(plant)} & set(vlist(cait, "sister")))
+cait.q("select ack_removed(%s)", (candle,))
+check("buyer can dismiss the duplicate heads-up", mylist(cait)[str(candle)]["removal_seen"] is True)
+x = mk("Spare")
+check("giver must be someone who can see the list", sis.fails("select remove_item(%s, 'received', %s)", (x, U['outsider'])))
+check("bad giver value rejected", sis.fails("select remove_item(%s, 'received', 'nonsense')", (x,)))
+check("bad reason rejected", sis.fails("select remove_item(%s, 'lost')", (x,)))
+check("viewer can't remove from someone's list", cait.fails("select remove_item(%s, 'unwanted')", (x,)))
+
+print("Partial 'got it'")
+cups = mk("Cups", 3)
+mom.q("select buy_item(%s, 1, %s)", (cups, future)); cait.q("select buy_item(%s, 2, %s)", (cups, future))
+check("got 1 of 3 from someone else: partial, rest stays", sis.one("select remove_item(%s, 'received', 'other', 1)", (cups,)) == "partial")
+check("holder's wish now wants 2", olist(sis)[str(cups)]["quantity"] == 2 and olist(sis)[str(cups)]["total_qty"] == 2)
+v = vlist(step, "sister")[str(cups)]
+check("viewers see 2 wanted", v["quantity"] == 2 and v["total_qty"] == 2)
+check("buyers told some arrived elsewhere (3 bought, 2 wanted)", mylist(mom)[str(cups)]["outcome"] == "partial_elsewhere" and mylist(cait)[str(cups)]["outcome"] == "partial_elsewhere")
+check("still-wanted count passed to buyers", mylist(cait)[str(cups)]["still_wanted"] == 2)
+mugs = mk("Mugs", 2)
+mom.q("select buy_item(%s, 1, %s)", (mugs, future))
+sis.q("select remove_item(%s, 'received', %s, 1)", (mugs, U['mom']))
+v = vlist(step, "sister")[str(mugs)]
+check("got 1 of 2 from the buyer: settled, 1 still to buy", v["total_qty"] == 1 and v["purchased_qty"] == 0)
+check("that buyer told received early", mylist(mom)[str(mugs)]["outcome"] == "delivered")
+check("settled buyer can't overwrite their record by buying again", mom.fails("select buy_item(%s, 1, %s)", (mugs, future)))
+step.q("select buy_item(%s, 1, %s)", (mugs, future))
+check("someone else can buy the one still wanted", vlist(cait, "sister")[str(mugs)]["purchased_qty"] == 1)
+
 print("Undo + anon")
 cait.q("select buy_item(%s, 1, %s)", (book, future))
 cait.q("select unbuy_item(%s)", (book,))

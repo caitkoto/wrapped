@@ -289,6 +289,7 @@ For every update, in this order:
 | 2026.11.28-9 | "New in Wrapped" popup after updates (shows once per device); automatic releases | none |
 | 2026.11.28-10 | Linked lists replace hand-off: "Who's this list for?" asks the person to accept; they approve and can remove co-managers; confirm pop-ups in DM Sans | `006_linked_lists.sql` + redeploy the `send-invite` function (new link-email wording) |
 | 2026.11.28-11 | Create a list for someone by picking them from your People (asks them to accept right away); optional email for people not on the app; list page shows "Waiting for … to accept" | none |
+| 2026.12.08-1 | Removing a wish asks why: "I got it" (optionally who from, and how many) or "I don't want it anymore". Buyers get a heads-up in Gifts: received early, possible duplicate (never says who gave it), marked received, or no longer wanted. A partial "got it" lowers the quantity | `007_removal_reasons.sql` |
 
 ## What's new popup
 

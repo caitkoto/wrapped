@@ -2,7 +2,7 @@
 // Mirrors supabase/schema.sql rule for rule, so the preview behaves like the real app.
 (() => {
   const DAY = 864e5;
-  const KEY = 'wrapped-preview-v9';
+  const KEY = 'wrapped-preview-v10';
   const iso = (ms) => new Date(ms).toISOString();
   const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -65,13 +65,13 @@
       s1: it('u-sis', 'Wool hiking socks', 24.99, { size: 'M', quantity: 2, url: 'https://example.com/socks' }),
       s2: it('u-sis', 'Speckled ceramic mug', 18, { notes: 'The speckled one, not the white' }),
       s3: it('u-sis', 'Pottery class voucher', 85, { url: 'https://example.com/pottery', favourite: true }),
-      s4: it('u-sis', 'The Overstory', 25, { variant: 'Paperback' }),
+      s4: it('u-sis', 'The Overstory', 25, { variant: 'Paperback', removed_at: iso(now - DAY), removal_reason: 'received', got: [{ qty: 1, from: 'u-cait', at: iso(now - DAY) }] }), // Cait gave it early; Jenna said so
       s5: gc('u-sis', 'Indigo', 'Books, always books'),
       m1: it('u-mom', 'Garden gloves', 30, { removed_at: iso(now - 2 * DAY) }),
       m2: it('u-mom', 'Loose-leaf tea sampler', 40),
-      m3: it('u-mom', 'Reading glasses chain', 28, { variant: 'Gold' }),
+      m3: it('u-mom', 'Reading glasses chain', 28, { variant: 'Gold', removed_at: iso(now - DAY), removal_reason: 'unwanted' }), // Mom doesn't want it anymore (Cait bought it)
       t1: it('u-step', 'Salt Fat Acid Heat (cookbook)', 42),
-      t2: it('u-step', 'Silk pillowcase', 65, { size: 'Queen', variant: 'Champagne' }),
+      t2: it('u-step', 'Silk pillowcase', 65, { size: 'Queen', variant: 'Champagne', removed_at: iso(now - DAY), removal_reason: 'received', got: [{ qty: 1, from: 'other', at: iso(now - DAY) }] }), // Stepmom got it elsewhere: Cait's is a likely duplicate
       d1: it('u-dad', 'Cast iron skillet', 60),
       e1: it('m-ellie', 'Wooden train set', 45, { created_by: 'u-cait' }),
       e2: it('m-ellie', 'Picture books', 20, { quantity: 3, notes: 'Anything by Jon Klassen', created_by: 'u-cait' }),
@@ -97,6 +97,9 @@
       p('s5', 'u-cait', 1, 29, 40),
       p('m1', 'u-cait', 1, 10),       // Mom removed it after Cait bought it -> flag
       p('t1', 'u-sis', 1, 60),
+      p('t2', 'u-cait', 1, 20),
+      p('m3', 'u-cait', 1, 20),
+      p('s4', 'u-cait', 1, 20, 22),
       p('e1', 'u-mom', 1, 40),        // Mom bought from Ellie's list: Cait (who keeps it) sees it's bought
       p('y2', 'u-mom', 1, 29),        // Mom bought from Tyler's list: Cait sees it; Tyler doesn't
       p('y3', 'u-sis', 1, 29),
@@ -149,25 +152,42 @@
   const active = (i) => !i.removed_at && !i.cleared_at;
   const byNewest = (a, b) => b.created_at.localeCompare(a.created_at);
   const cap = (i) => (i.versions ? (i.versions_mode === 'all' ? i.versions.length : 1) : i.quantity);
+  // Gifts the person says they got ("I got it"), and whose purchase that settles.
+  // A partial "I got it" lowers the wished-for quantity itself, so what's left is just the quantity.
+  const left = (i) => cap(i);
+  const delivered = (p) => (item(p.item_id)?.got || []).some((g) => g.from === p.buyer_id);
+  const live = (itemId) => purchasesOf(itemId).filter((p) => !delivered(p));
+  // What a buyer is told when the person removes something they'd bought. Never says who else gave it.
+  const outcome = (p, i) => {
+    if (delivered(p)) return 'delivered';
+    if (i.removed_at) {
+      if (i.removal_reason === 'unwanted') return 'unwanted';
+      if (i.removal_reason === 'received') return (i.got || []).some((g) => g.from) ? 'elsewhere' : 'unsure';
+      return 'removed';
+    }
+    if ((i.got || []).length && sum(live(i.id).map((x) => x.qty)) > left(i)) return 'partial_elsewhere';
+    return null;
+  };
+  const lastChange = (i) => [i.removed_at, ...(i.got || []).map((g) => g.at)].filter(Boolean).sort().at(-1) || '';
   const versOf = (list) => { const v = [...new Set(list.flatMap((p) => p.versions || []))]; return v.length ? v : null; };
 
   const rpcs = {
     owner_list: () => db.items.filter((i) => i.owner_id === me() && !i.added_by && active(i)).sort(byNewest).map((i) => ({
       id: i.id, name: i.name, url: i.url, price: i.price, price_max: i.price_max, favourite: !!i.favourite, size: i.size, variant: i.variant,
-      versions: i.versions || null, versions_mode: i.versions_mode || 'any', total_qty: cap(i), kind: i.kind, notes: i.notes, quantity: i.quantity, created_at: i.created_at,
-      received_qty: sum(purchasesOf(i.id).filter((p) => Date.parse(p.reveal_at) <= now()).map((p) => p.qty)),
-      received_versions: versOf(purchasesOf(i.id).filter((p) => Date.parse(p.reveal_at) <= now())),
+      versions: i.versions || null, versions_mode: i.versions_mode || 'any', total_qty: left(i), kind: i.kind, notes: i.notes, quantity: i.quantity, created_at: i.created_at,
+      received_qty: sum(live(i.id).filter((p) => Date.parse(p.reveal_at) <= now()).map((p) => p.qty)),
+      received_versions: versOf(live(i.id).filter((p) => Date.parse(p.reveal_at) <= now())),
       received_seen: i.received_seen || 0,
     })),
     viewer_list: ({ p_owner }) => {
       if (p_owner === me() || !canView(p_owner)) fail("You don't have access to this list");
       return db.items.filter((i) => i.owner_id === p_owner && active(i) && (!i.added_by || i.added_by === me() || i.off_list_visible))
         .sort(byNewest).map((i) => {
-          const mine = purchasesOf(i.id).find((p) => p.buyer_id === me());
+          const mine = live(i.id).find((p) => p.buyer_id === me());
           return { id: i.id, name: i.name, url: i.url, price: i.price, price_max: i.price_max, favourite: !!i.favourite, size: i.size, variant: i.variant,
-            versions: i.versions || null, versions_mode: i.versions_mode || 'any', total_qty: cap(i), taken_versions: versOf(purchasesOf(i.id)), my_versions: mine?.versions || null,
+            versions: i.versions || null, versions_mode: i.versions_mode || 'any', total_qty: left(i), taken_versions: versOf(live(i.id)), my_versions: mine?.versions || null,
             kind: i.kind, notes: i.notes, quantity: i.quantity, created_at: i.created_at,
-            purchased_qty: sum(purchasesOf(i.id).map((p) => p.qty)), my_qty: mine?.qty || 0, my_reveal_at: mine?.reveal_at || null, my_amount: mine?.amount ?? null, off_list: !!i.added_by, is_new: isNew(i) };
+            purchased_qty: sum(live(i.id).map((p) => p.qty)), my_qty: mine?.qty || 0, my_reveal_at: mine?.reveal_at || null, my_amount: mine?.amount ?? null, off_list: !!i.added_by, is_new: isNew(i) };
         });
     },
     shared_with_me: () => db.users.filter((p) => p.id !== me() && canView(p.id))
@@ -290,11 +310,11 @@
       }
       if (!(qty >= 1)) fail('Quantity must be at least 1');
       if (!gift && !i.versions) {
-        const others = sum(purchasesOf(i.id).filter((p) => p.buyer_id !== me()).map((p) => p.qty));
-        if (others + qty > i.quantity) fail(`Only ${Math.max(i.quantity - others, 0)} left to buy`);
+        const others = sum(live(i.id).filter((p) => p.buyer_id !== me()).map((p) => p.qty));
+        if (others + qty > left(i)) fail(`Only ${Math.max(left(i) - others, 0)} left to buy`);
       }
       const amount = p_amount ?? null;
-      const mine = purchasesOf(i.id).find((p) => p.buyer_id === me());
+      const mine = live(i.id).find((p) => p.buyer_id === me());
       if (mine) Object.assign(mine, { qty, reveal_at: p_reveal, amount, versions });
       else db.purchases.push({ item_id: i.id, buyer_id: me(), qty, amount, versions, reveal_at: p_reveal, created_at: iso(now()), removal_seen_at: null });
     },
@@ -314,18 +334,39 @@
     my_purchases: () => db.purchases.filter((p) => p.buyer_id === me()).map((p) => {
       const i = item(p.item_id); const o = user(i.owner_id);
       return { item_id: i.id, item_name: i.name, item_url: i.url, price: i.price, owner_id: o.id, owner_name: o.display_name || o.email,
-        qty: p.qty, amount: p.amount ?? null, kind: i.kind, versions: p.versions || null, reveal_at: p.reveal_at, item_removed: !!i.removed_at, removal_seen: !!p.removal_seen_at, item_cleared: !!i.cleared_at, off_list: !!i.added_by };
+        qty: p.qty, amount: p.amount ?? null, kind: i.kind, versions: p.versions || null, reveal_at: p.reveal_at, item_removed: !!i.removed_at, item_cleared: !!i.cleared_at, off_list: !!i.added_by,
+        outcome: outcome(p, i), still_wanted: left(i), removal_seen: !!p.removal_seen_at && p.removal_seen_at >= lastChange(i) };
     }).sort((a, b) => a.reveal_at.localeCompare(b.reveal_at)),
     ack_received: ({ p_item }) => {
       const i = item(p_item);
       if (!i || i.owner_id !== me() || i.added_by) fail('Item not found');
-      i.received_seen = sum(purchasesOf(i.id).filter((p) => Date.parse(p.reveal_at) <= now()).map((p) => p.qty));
+      i.received_seen = sum(live(i.id).filter((p) => Date.parse(p.reveal_at) <= now()).map((p) => p.qty));
     },
     ack_removed: ({ p_item }) => { db.purchases.filter((p) => p.item_id === p_item && p.buyer_id === me()).forEach((p) => (p.removal_seen_at = iso(now()))); },
-    remove_item: ({ p_item }) => {
+    remove_item: ({ p_item, p_reason, p_from, p_qty }) => {
       const i = item(p_item);
       if (!i || (i.owner_id !== me() && !isManager(i.owner_id)) || i.added_by || i.removed_at) fail('Item not found');
-      i.removed_at = iso(now());
+      if (p_reason && !['received', 'unwanted'].includes(p_reason)) fail('Pick a reason');
+      const from = p_from || null;
+      if (from && !['self', 'other'].includes(from) && !rpcs.list_givers({ p_list: i.owner_id }).some((g) => g.id === from)) fail('Pick who gave it');
+      if (p_reason === 'received') {
+        const all = left(i);
+        const qty = i.versions || i.kind === 'gift_card' ? all : Math.min(Math.max(Number(p_qty) || all, 1), all);
+        (i.got ||= []).push({ qty, from, at: iso(now()) });
+        if (qty < all) { i.quantity -= qty; return 'partial'; } // the rest stays on the list
+      }
+      i.removed_at = iso(now()); i.removal_reason = p_reason || null;
+      return 'removed';
+    },
+    // Who could have given something on this list: everyone who can see it (shown alike, so it hints at nothing).
+    list_givers: ({ p_list }) => {
+      if (p_list !== me() && !isManager(p_list)) fail("You don't have access to this list");
+      const was = db.me;
+      try {
+        return db.users.filter((u) => !u.managed_by && u.id !== p_list && (db.me = u.id, canView(p_list)))
+          .map((u) => ({ id: u.id, name: u.display_name || u.email, avatar_url: u.avatar_url || null }))
+          .sort((a, b) => a.name.localeCompare(b.name));
+      } finally { db.me = was; }
     },
     clear_received: ({ p_item }) => {
       const i = item(p_item);
@@ -333,8 +374,8 @@
       if (!i || (i.owner_id !== me() && !mgr) || i.added_by || !active(i) || i.kind === 'gift_card') fail('Item not found');
       // On a linked list the person clears gifts themselves after the reveal; a helper clearing early would give it away.
       if (mgr && !user(i.owner_id).managed_by) fail('Item not found');
-      const got = sum(purchasesOf(i.id).filter((p) => mgr || Date.parse(p.reveal_at) <= now()).map((p) => p.qty));
-      if (got < cap(i)) fail("This item hasn't been fully received yet");
+      const got = sum(live(i.id).filter((p) => mgr || Date.parse(p.reveal_at) <= now()).map((p) => p.qty));
+      if (got < left(i)) fail("This item hasn't been fully received yet");
       i.cleared_at = iso(now());
     },
   };
