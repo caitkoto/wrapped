@@ -2,7 +2,7 @@
 // Mirrors supabase/schema.sql rule for rule, so the preview behaves like the real app.
 (() => {
   const DAY = 864e5;
-  const KEY = 'wrapped-preview-v10';
+  const KEY = 'wrapped-preview-v11';
   const iso = (ms) => new Date(ms).toISOString();
   const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -20,6 +20,8 @@
       // A list Cait keeps for someone not on the app
       { id: 'm-ellie', email: null, display_name: 'Ellie', birthday_month: 3, birthday_day: 14, managed_by: 'u-cait', managers: [], claim_email: null },
     ];
+    // Passwords (preview only). Cait has none yet, so she sees "Choose a password" like everyone will after the switch.
+    users.forEach((u) => { if (u.email && u.id !== 'u-cait') u.password = 'password1'; });
     const shares = [
       ['u-cait', 'mom'], ['u-cait', 'jenna'], ['u-cait', 'stepmom'], ['u-cait', 'tyler'],
       ['u-sis', 'cait'], ['u-sis', 'mom'], ['u-sis', 'stepmom'], ['u-sis', 'jamie'],
@@ -172,6 +174,11 @@
   const versOf = (list) => { const v = [...new Set(list.flatMap((p) => p.versions || []))]; return v.length ? v : null; };
 
   const rpcs = {
+    // Records that an invite was texted (the real function also rate-limits).
+    claim_invite_send: ({ p_email, p_kind }) => {
+      if (p_kind === 'share') { const sh = db.shares.find((x) => x.owner_id === me() && x.viewer_email === p_email); if (!sh) fail('Add them first'); sh.invited_at = iso(now()); }
+      return [];
+    },
     owner_list: () => db.items.filter((i) => i.owner_id === me() && !i.added_by && active(i)).sort(byNewest).map((i) => ({
       id: i.id, name: i.name, url: i.url, price: i.price, price_max: i.price_max, favourite: !!i.favourite, size: i.size, variant: i.variant,
       versions: i.versions || null, versions_mode: i.versions_mode || 'any', total_qty: left(i), kind: i.kind, notes: i.notes, quantity: i.quantity, created_at: i.created_at,
@@ -381,22 +388,26 @@
   };
 
   let authCb = () => {};
-  const session = () => (db.me ? { user: { id: db.me } } : null);
+  const session = () => (db.me ? { user: { id: db.me, email: user(db.me).email, user_metadata: { password_set: !!user(db.me).password } } } : null);
   const wait = () => new Promise((r) => setTimeout(r, 120));
 
   window.__WISHLIST_MOCK__ = {
     async session() { return session(); },
     onAuth(cb) { authCb = cb; },
-    async sendCode(email) { await wait(); if (!email.includes('@')) fail('Enter a valid email'); },
-    async verifyCode(email, code) {
+    async signIn(email, password) {
       await wait();
-      if (!/^\d{6}$/.test(code)) fail('Token has expired or is invalid');
-      let u = db.users.find((x) => x.email === email);
-      if (!u) {
-        u = { id: 'u-' + uid(), email, display_name: null, birthday_month: null, birthday_day: null }; db.users.push(u);
-      }
+      const u = db.users.find((x) => x.email === email);
+      if (!u || !u.password || u.password !== password) fail('Invalid login credentials');
       db.me = u.id; save(); renderBar(); authCb(session());
     },
+    async signUp(email, password) {
+      await wait();
+      if (db.users.some((x) => x.email === email)) fail('User already registered');
+      if (password.length < 6) fail('Password should be at least 6 characters.');
+      const u = { id: 'u-' + uid(), email, password, display_name: null, birthday_month: null, birthday_day: null }; db.users.push(u);
+      db.me = u.id; save(); renderBar(); authCb(session());
+    },
+    async setPassword(password) { await wait(); user(me()).password = password; save(); authCb(session()); },
     async signOut() { db.me = null; save(); renderBar(); authCb(null); },
     async rpc(fn, args) { await wait(); const r = rpcs[fn](args || {}); save(); return structuredClone(r ?? null); },
     async myProfile(id) { return { ...user(id) }; },
@@ -418,11 +429,6 @@
       if (profileId !== me() && !(isManager(profileId) && user(profileId).managed_by)) fail("You can't change this photo");
       const url = blob ? await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); }) : null;
       user(profileId).avatar_url = url; save(); return url;
-    },
-    async sendInvite(email, kind = 'share', list = null) {
-      await wait();
-      if (kind === 'share') { const sh = db.shares.find((x) => x.owner_id === me() && x.viewer_email === email); if (!sh) fail('Add them first'); sh.invited_at = iso(now()); }
-      save(); return { sent: true, preview: true };
     },
     async addShare(email, name = null) {
       if (email === myEmail()) fail("That's you");

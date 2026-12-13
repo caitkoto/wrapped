@@ -58,23 +58,8 @@ function handle(method, url, body, uid) {
   throw new Error(`unhandled ${method} ${path}`);
 }
 
-// The send-invite Edge Function, run in Node with a pretend Brevo.
-const fnSrc = readFileSync(ROOT + 'supabase/functions/send-invite/index.ts', 'utf8');
-const fnPath = '/tmp/send-invite-test.mjs';
-(await import('node:fs')).writeFileSync(fnPath, fnSrc);
-const { handle: inviteFn } = await import(fnPath + '?t=' + Date.now());
-const ENV = { SUPABASE_URL: 'https://test.supabase.co', SUPABASE_ANON_KEY: 'test-key', BREVO_API_KEY: 'xkeysib-test', INVITE_FROM_EMAIL: 'wrapped@example.com', APP_URL: 'https://cait.github.io/wrapped/' };
-const outbox = [];
-
 function clientFor(uid) {
   const fetch = async (url, init = {}) => {
-    if (String(url).includes('/functions/v1/send-invite')) {
-      const req = new Request(String(url), { method: init.method || 'POST', headers: init.headers, body: init.body });
-      return inviteFn(req, ENV, async (u, i) => {
-        if (u.startsWith('https://api.brevo.com/')) { outbox.push({ headers: i.headers, ...JSON.parse(i.body) }); return new Response('{"messageId":"x"}', { status: 201 }); }
-        return fetch(u, i);   // the function's database call, as this same signed-in person
-      });
-    }
     if (String(url).includes('/storage/v1/object/')) return new Response(JSON.stringify({ Key: 'avatars/x' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     try {
       const body = init.body ? JSON.parse(init.body) : null;
@@ -169,16 +154,14 @@ console.log('People hub, invites, photos (exact calls the app makes)');
 await tryIt('addShare with a name', () => cait.addShare('aunt@example.com', 'Auntie Jo'));
 const ms = await tryIt('rpc my_shares (new fields)', () => cait.rpc('my_shares'));
 check('my_shares has invite_name, shares_with_me, avatar_url', ms && ['invite_name', 'invited_at', 'shares_with_me', 'avatar_url'].every((k) => k in ms[0]));
-await tryIt('sendInvite (Edge Function → database check → Brevo)', () => cait.sendInvite('aunt@example.com'));
-const mail = outbox.at(-1);
-check('email: to, subject, sender, reply-to', mail?.to?.[0]?.email === 'aunt@example.com' && mail.to[0].name === 'Auntie Jo'
-  && mail.subject === 'Cait added you on Wrapped' && mail.sender.email === 'wrapped@example.com' && mail.replyTo?.email === 'cait@example.com');
-check('email link comes from APP_URL', mail?.htmlContent.includes('https://cait.github.io/wrapped/') && mail.headers['api-key'] === 'xkeysib-test');
-err = null; try { await cait.sendInvite('aunt@example.com'); } catch (e) { err = e.message; }
-check(`resend straight away is refused ("${err}")`, /already sent/.test(err || ''));
-err = null; try { await cait.sendInvite('stranger@example.com'); } catch (e) { err = e.message; }
-check(`can't email someone you haven't added ("${err}")`, /Add them first/.test(err || ''));
-check('no email went out for refused invites', outbox.length === 1);
+// Texted invites: the app records them with claim_invite_send (exact call from noteInvited).
+const noted = await tryIt('rpc claim_invite_send (texted invite)', () => cait.rpc('claim_invite_send', { p_email: 'aunt@example.com', p_kind: 'share', p_list: null }));
+check('claim_invite_send returns the names', noted?.[0]?.inviter_name === 'Cait' && noted[0].invitee_name === 'Auntie Jo');
+const ms2 = await tryIt('rpc my_shares after texting', () => cait.rpc('my_shares'));
+check('texted invite shows as invited', !!ms2?.find((x) => x.viewer_email === 'aunt@example.com')?.invited_at);
+err = null; try { await cait.rpc('claim_invite_send', { p_email: 'stranger@example.com', p_kind: 'share', p_list: null }); } catch (e) { err = e.message; }
+check(`can't record an invite for someone you haven't added ("${err}")`, /Add them first/.test(err || ''));
+check('password sign-in methods exist on the data layer', ['signIn', 'signUp', 'setPassword'].every((k) => typeof cait[k] === 'function') && !('sendInvite' in cait) && !('sendCode' in cait));
 const swm = await tryIt('rpc shared_with_me (new fields)', () => cait.rpc('shared_with_me'));
 check('shared_with_me has new_count, managed, i_manage, shared_back, avatar_url', swm && ['new_count', 'managed', 'i_manage', 'managed_by_name', 'shared_back', 'avatar_url'].every((k) => k in swm[0]));
 await tryIt('rpc mark_seen', () => cait.rpc('mark_seen', { p_owner: U.sis }));
@@ -200,17 +183,15 @@ check('kept list item comes back, not new to its maker', kl?.[0]?.name === 'Trai
 await tryIt('updateItem on the kept list', () => cait.updateItem(kl[0].id, { price: 50 }));
 await tryIt('rpc update_managed_list', () => cait.rpc('update_managed_list', { p_list: kid, p_name: 'Ellie B', p_month: 3, p_day: 14 }));
 await tryIt('rpc add_manager', () => cait.rpc('add_manager', { p_list: kid, p_email: 'sister@example.com' }));
-await tryIt('sendInvite manager', () => cait.sendInvite('sister@example.com', 'manager', kid));
-check('co-manager email subject', /help keep Ellie B's wishlist/.test(outbox.at(-1)?.subject || ''));
+const mn = await tryIt('rpc claim_invite_send manager', () => cait.rpc('claim_invite_send', { p_email: 'sister@example.com', p_kind: 'manager', p_list: kid }));
+check('co-manager invite knows the list name', mn?.[0]?.list_name === 'Ellie B');
 const info = await tryIt('rpc managed_list_info', () => cait.rpc('managed_list_info', { p_list: kid }));
 check('managed_list_info has what the sheet reads', info && ['list_id', 'display_name', 'i_created', 'creator_name', 'managers', 'for_email', 'link_state', 'linked_email', 'avatar_url'].every((k) => k in info[0]) && info[0].managers[0].email === 'sister@example.com');
 await tryIt('setAvatar on a kept list', () => cait.setAvatar(kid, new Blob(['x'], { type: 'image/jpeg' })));
 await tryIt('rpc remove_manager', () => cait.rpc('remove_manager', { p_list: kid, p_email: 'sister@example.com' }));
 const asked = await tryIt('rpc link_list (not on the app yet)', () => cait.rpc('link_list', { p_list: kid, p_email: 'ellie@example.com' }));
 check('link to someone not on the app = invited', asked === 'invited');
-await tryIt('sendInvite handoff', () => cait.sendInvite('ellie@example.com', 'handoff', kid));
-check('link email subject', outbox.at(-1)?.subject === 'Cait set up your wishlist on Wrapped');
-check('link email asks them to accept', /accept/i.test(outbox.at(-1)?.textContent || outbox.at(-1)?.htmlContent || ''));
+await tryIt('rpc claim_invite_send handoff', () => cait.rpc('claim_invite_send', { p_email: 'ellie@example.com', p_kind: 'handoff', p_list: kid }));
 await tryIt('rpc link_list cancel', () => cait.rpc('link_list', { p_list: kid, p_email: '' }));
 await tryIt('rpc clear_received reaches managers', async () => { try { await cait.rpc('clear_received', { p_item: kl[0].id }); } catch (e) { if (!/fully received/.test(e.message)) throw e; } });
 await tryIt('rpc delete_managed_list', () => cait.rpc('delete_managed_list', { p_list: kid }));

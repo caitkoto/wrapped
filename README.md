@@ -8,11 +8,10 @@ It runs entirely on free plans. Total cost: **$0**.
 |---|---|---|
 | **GitHub** | Hosts the website (GitHub Pages) and runs a small keep-alive job | New, free |
 | **Supabase** | The database and sign-in | New, free. Sign in with GitHub, no extra password |
-| **Brevo** | Sends the 6-digit sign-in codes | New, free |
 
 Do the steps in order. Save every password and key mentioned here in **My Drive › DrivePasswordStorage**.
 
-> Sending the codes through Gmail directly was tried first. Gmail responded too slowly for Supabase ("Context deadline exceeded" / HTTP 504), so Brevo is used instead.
+> Wrapped sends no email at all. People sign in with their email and a password, and invites go out as texts from your own phone. (Until 2026.12.13 it emailed sign-in codes through Brevo; that was dropped to remove a service that kept needing attention.)
 
 ---
 
@@ -24,7 +23,6 @@ Do the steps in order. Save every password and key mentioned here in **My Drive 
 | `docs/` | The app itself. GitHub Pages serves this folder. |
 | `docs/config.js` | **The only file you edit** (step 3): your Supabase address and public key. |
 | `supabase/schema.sql` | The database: tables, privacy rules and app functions. Pasted into Supabase once (step 2). |
-| `supabase/functions/send-invite/` | The invite-email function (step 8). Pasted into Supabase once. |
 | `supabase/migrations/` | Update scripts for a database that's already running. Each one is run once, in order (see *Releasing an update*). |
 | `docs/version.json` | The current app version. Open apps compare against it and refresh themselves when it changes. |
 | `.github/workflows/deploy.yml` | Automatic releases: on every push, runs new database updates, then publishes the app (see *Automatic releases*). |
@@ -73,51 +71,28 @@ Do the steps in order. Save every password and key mentioned here in **My Drive 
 
 > The publishable key is designed to be public: it goes into the website, and the privacy rules in the database do the protecting. **Never** use the key labelled **secret** or **service_role**.
 
-## Step 4 — Make sign-in emails work
+## Step 4 — Set up password sign-in
 
-Supabase's built-in email only delivers to the person who owns the project, so your family wouldn't receive their codes. Brevo, a free email-sending service, sends them instead.
+In Supabase, open **Authentication → Sign In / Providers → Email** and set:
 
-**4a. Set up Brevo**
+- **Confirm email:** OFF. Wrapped sends no email, so a confirmation would never arrive.
+- **Secure password change** (require reauthentication): OFF. Otherwise anyone signed in for more than a day would need an emailed code to set a password.
+- **Require current password when changing password:** OFF. People who started with emailed codes have no current password.
+- **Minimum password length:** 8 (matches the app).
 
-1. Sign up at **brevo.com** with your personal email and choose the free plan.
-2. Click your account name (top right) → **Settings** → **Senders, Domains, IPs** → **Senders** → **Add a sender**:
-   - **From name:** `Wrapped`
-   - **From email:** your personal email
-   - Verify it with the code Brevo emails you.
-   - Brevo warns that free addresses like Gmail can't be authenticated. That's expected: your codes will arrive from a Brevo `@brevosend.com` address with the sender name "Wrapped."
-3. **Settings** → **SMTP & API** → **SMTP** tab:
-   - Note the **Login** (it looks like `xxxxxx@smtp-brevo.com`).
-   - Click **Generate a new SMTP key**, name it `Wrapped`, and save the key in DrivePasswordStorage. Brevo shows it only once.
+Click **Save**.
 
-**4b. Plug Brevo into Supabase**
+**Forgotten passwords.** There's no reset email. Set a temporary password instead: Supabase → **SQL Editor** → New query, paste this, replace the two values in quotes (keep the quotes), and **Run**:
 
-1. In Supabase, open **Authentication** → **Emails** → **SMTP Settings**, and turn on **Enable custom SMTP**.
-2. Fill in:
-   - **Sender email:** the address you verified in Brevo
-   - **Sender name:** `Wrapped`
-   - **Host:** `smtp-relay.brevo.com`
-   - **Port:** `587`
-   - **Username:** the Brevo SMTP **Login**, not your email address
-   - **Password:** the Brevo SMTP key
-3. Click **Save**.
+```sql
+update auth.users
+set encrypted_password = extensions.crypt('TempPass123', extensions.gen_salt('bf')),
+    raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || '{"password_set": false}'::jsonb
+where email = 'their@email.com'
+returning email;
+```
 
-**4c. Put the code in the emails**
-
-The app signs people in with a 6-digit code rather than a link. A link would open in Safari instead of the home-screen app. Still in **Authentication → Emails**, open the **Templates** tab and edit these two templates the same way:
-
-- **Confirm signup** (used the first time someone signs in)
-- **Magic Link** (used every time after)
-
-For each one, set:
-
-- **Subject:** `Your Wrapped sign-in code`
-- **Body** (replace everything in the box):
-  ```html
-  <h2>Your Wrapped sign-in code</h2>
-  <p style="font-size:28px;letter-spacing:4px"><strong>{{ .Token }}</strong></p>
-  <p>Enter this code in the Wrapped app. If you didn't ask for it, you can ignore this email.</p>
-  ```
-- Click **Save**.
+If it prints their email, it worked; if it prints nothing, no account has that email. Text them the temporary password. When they sign in, Wrapped makes them choose their own.
 
 ## Step 5 — Put the app online (GitHub Pages)
 
@@ -148,49 +123,24 @@ For each one, set:
    - **iPhone:** tap Share (square with an arrow) → **Add to Home Screen** → **Add**.
    - **Android:** tap ⋮ → **Add to Home screen** (or **Install app**).
 3. **Open Wrapped from the new home-screen icon** and sign in there. The home-screen app keeps its own sign-in, separate from Safari.
-4. Enter your email. The code arrives from a Brevo address with the sender name "Wrapped"; check spam the first time.
+4. Tap **New here? Make an account**, enter your email and choose a password. Your phone can save it.
 5. Go through the first-time setup: your name and birthday, a quick how-it-works, and who to share with. Add a few wishes.
 6. Check the light/dark setting under **Settings → Appearance**.
 
 ## Step 7 — Invite people
 
-1. Do step 8 first, so invites arrive by email.
-2. Go to **People → + Add**. Enter their email (the one they'll sign in with) and, optionally, their name. Leave **Email them an invite** ticked.
-   Or pick **Text** to send the invite from your phone's share sheet (Messages, WhatsApp…).
-3. They get "Cait added you on Wrapped" with a button to open the app. When they sign in, you're already in their **People**, under **Added you**, with a one-tap **Share mine**.
+1. Go to **Settings → + Add a person**. Enter their email (the one they'll sign in with) and, optionally, their name. Leave **Text them an invite** on **Yes, now**.
+2. Your phone's share sheet opens (Messages, WhatsApp…) with the invite and link ready to send. It tells them to sign in with that email and tap **New here? Make an account** the first time.
+3. When they sign in, you're already in their **People**, under **Added you**, with a one-tap **Share mine**.
 4. Sharing goes one way: someone sees another person's list only if that person shared it with them (or they can see the list of someone who keeps it; see *Lists for someone else*).
 
 **Tell first-timers:** add the app to your home screen first, then sign in from the icon.
 
 ---
 
-## Step 8 — Turn on invite emails
+## Step 8 — (Retired) invite emails
 
-Sign-in codes already go through Brevo (step 4). Invites use Brevo too, but through a small Supabase function, so it needs an API key rather than the SMTP key.
-
-**8a. Get a Brevo API key**
-1. In Brevo, click your name (top right) → **SMTP & API** → **API Keys** tab → **Generate a new API key**. Name it `Wrapped invites`.
-2. Copy the key (it starts with `xkeysib-`). Save it in **My Drive › DrivePasswordStorage**; Brevo won't show it again. If Brevo offers an expiry setting, choose **never expires** (the default expires after 90 days unused).
-
-**8b. Let Supabase use it.** Brevo blocks API calls from computers it hasn't seen before, and Supabase sends from a different address each time.
-1. In Brevo: your name → **Security** → **Authorized IPs**.
-2. Next to **API keys**, click **Deactivate blocking**, then confirm. Leave the setting for SMTP keys as it is.
-
-**8c. Add the function**
-1. In Supabase, open your project → **Edge Functions** (left sidebar) → **Deploy a new function** → **Via Editor**.
-2. Name it exactly `send-invite`.
-3. Delete the sample code, then paste in everything from `supabase/functions/send-invite/index.ts`.
-4. Click **Deploy function**.
-
-**8d. Add its settings.** **Edge Functions → Secrets**, add these three (Key and Value), then **Save**:
-
-| Key | Value |
-|---|---|
-| `BREVO_API_KEY` | the key from 8a |
-| `INVITE_FROM_EMAIL` | the sender email you verified in Brevo (step 4) |
-| `APP_URL` | your app's address, e.g. `https://caitkoto.github.io/wrapped/` |
-
-**8e. Test it:** in the app, **People → + Add**, enter another email of yours, and check that inbox (and spam).
+Invite emails were removed in 2026.12.13-1; invites are texted from your phone. If a `send-invite` function is still listed under **Supabase → Edge Functions**, you can delete it, along with its secrets (`BREVO_API_KEY`, `INVITE_FROM_EMAIL`, `APP_URL`). Under **Authentication → Emails → SMTP Settings**, custom SMTP can be turned off.
 
 **Profile photos** need no setup: update 004 creates a public `avatars` storage bucket. Photos are shrunk to a small square before upload. Anyone who has a photo's exact link could open it, so don't use one you'd mind being public.
 
@@ -223,7 +173,7 @@ For a child, or a partner who won't keep their own. **People → + Make a list f
   - When you mark something, pick the reveal date and, optionally, what you actually paid.
   - **+ Record a gift that's not on their list** logs off-list gifts.
   - **Hide [name]'s list** (bottom of their list) takes it out of People. They aren't told.
-- **Settings:** name, birthday, photo (drag and zoom to crop), light or dark mode, and **Sharing**: everyone you're connected to, both directions. Tap someone to resend an invite, share yours, stop sharing, hide their list or bring it back, or **Remove** them (stops sharing yours and hides theirs).
+- **Settings:** name, birthday, photo (drag and zoom to crop), light or dark mode, **Change password**, and **Sharing**: everyone you're connected to, both directions. Tap someone to text an invite again, share yours, stop sharing, hide their list or bring it back, or **Remove** them (stops sharing yours and hides theirs).
 - **Gifts:** everything you've bought, grouped by person, with totals. Tap any gift to change the reveal date or price, or to **Uncheck** it.
 - **The bow** in the middle of the tab bar opens the how-it-works guide.
 
@@ -232,7 +182,7 @@ For a child, or a partner who won't keep their own. **People → + Make a list f
 - **Privacy is enforced by the database, not just hidden on screen.** Even someone poking around with browser tools can't see purchases on their own list.
 - **Small groups limit anonymity.** If only two people shop from a list, each can work out what the other bought. That's simple maths, not a bug.
 - **Anyone with the link can create an account**, but they see nothing unless someone shares a list with their email.
-- **Free-plan limits** (500 MB of data, 50,000 users a month, Brevo's free daily email allowance) are far beyond what you'll use.
+- **Free-plan limits** (500 MB of data, 50,000 users a month) are far beyond what you'll use.
 - **Keep-alive:** the workflow pings the database every 3 days. On the 1st of each month it also makes a tiny "Heartbeat" update, because GitHub switches off schedules in repositories that sit untouched for 60 days.
 
 ## Troubleshooting
@@ -240,16 +190,12 @@ For a child, or a partner who won't keep their own. **People → + Make a list f
 | Problem | Fix |
 |---|---|
 | App says **"Almost there… isn't connected"** | `docs/config.js` still has placeholders, or the edited file wasn't uploaded. Fix it in GitHub: open the file → pencil icon → edit → **Commit changes**. |
-| **"Email address not authorized"**, or codes never arrive | Custom SMTP isn't on, or the Brevo Login/SMTP key is wrong (step 4b). Also check spam. |
-| **HTTP 504** when sending a code | The email service is too slow. Check Supabase → Logs → Auth for "Context deadline exceeded". This happened with Gmail; Brevo fixed it. |
-| Email arrives with a link but **no code** | The template change was missed. Edit **both** templates (step 4c). |
-| **"Token has expired or is invalid"** | Use the newest code (each new request replaces the old one) and enter it within an hour. |
+| **"That email and password don't match"** | First time? Tap **New here? Make an account**. Forgot it, or only ever used emailed codes? Set a temporary password (step 4). |
+| **"There's already an account for that email"** when making an account | They signed up before passwords existed. Set a temporary password (step 4). |
+| New account says it's **waiting on an email check** | **Confirm email** is still on (step 4). Turn it off. |
+| Setting a password fails with **reauthentication needed** | **Secure password change** is on (step 4). Turn it off. |
 | App can't load anything after a quiet stretch | The Supabase project paused. Open the Supabase dashboard and click **Restore**, then check the GitHub **Actions** tab shows recent green runs. |
 | **Actions** tab shows "This scheduled workflow is disabled" | Click **Enable workflow**. |
-| Invite says **"Invite emails aren't set up yet"** | One of the three secrets in step 8d is missing or misspelled. |
-| Invite says **"The email service refused it (Brevo is blocking unknown IPs)"** | Step 8b: deactivate blocking for API keys. Brevo also emails you each time it blocks one. |
-| Invite fails with **"Failed to send a request to the Edge Function"** or **404** | The function isn't deployed, or isn't named exactly `send-invite` (step 8c). |
-| Invite fails with **401 / Invalid JWT** | In Supabase → Edge Functions → `send-invite` → **Details**, turn off JWT verification (the "Verify JWT" or "Enforce JWT verification" switch) and save. That's safe: the function checks who's asking against the database itself. |
 | Photo won't upload | Make sure migration 004 ran (it creates the `avatars` bucket). Very large photos are shrunk on the phone first, so size isn't the issue. |
 | Changed something on GitHub but the phone shows the old version | Close and reopen the app. If that doesn't help, pull down to refresh in Safari. |
 
@@ -262,7 +208,7 @@ One-time setup:
 2. In GitHub: **wrapped → Settings → Secrets and variables → Actions → New repository secret**. Name `SUPABASE_DB_URL`, value: the string from step 1.
 3. **Settings → Pages → Build and deployment → Source: GitHub Actions.**
 
-The first run checks which updates you already ran by hand and records them, so nothing runs twice. The invite-email function (step 8c) is still deployed by hand; it rarely changes.
+The first run checks which updates you already ran by hand and records them, so nothing runs twice.
 
 ## Releasing an update (by hand)
 
@@ -290,6 +236,7 @@ For every update, in this order:
 | 2026.11.28-10 | Linked lists replace hand-off: "Who's this list for?" asks the person to accept; they approve and can remove co-managers; confirm pop-ups in DM Sans | `006_linked_lists.sql` + redeploy the `send-invite` function (new link-email wording) |
 | 2026.11.28-11 | Create a list for someone by picking them from your People (asks them to accept right away); optional email for people not on the app; list page shows "Waiting for … to accept" | none |
 | 2026.12.08-1 | Removing a wish asks why: "I got it" (optionally who from, and how many) or "I don't want it anymore". Buyers get a heads-up in Gifts: received early, possible duplicate (never says who gave it), marked received, or no longer wanted. A partial "got it" lowers the quantity | `007_removal_reasons.sql` |
+| 2026.12.13-1 | Password sign-in replaces emailed codes (signed-in people choose a password once); Change password in Settings; invites are texted, never emailed; `send-invite` function removed | none — Supabase settings in step 4 |
 
 ## What's new popup
 
@@ -312,7 +259,7 @@ Add an entry to `WHATS_NEW` at the top of the app section in `docs/app.js` (newe
 python3 tests/test_secrecy.py <postgres-socket-dir> <port> fresh     # new install
 python3 tests/test_secrecy.py <postgres-socket-dir> <port> upgrade   # launched schema + migrations
 # The app's own database calls, through the official Supabase client (npm i @supabase/supabase-js)
-SCHEMA_MODE=upgrade node tests/test_api_calls.mjs <postgres-socket-dir> <port>   # also runs the send-invite function with a pretend Brevo
+SCHEMA_MODE=upgrade node tests/test_api_calls.mjs <postgres-socket-dir> <port>
 # Clickable preview with sample data -> build/preview.html
 python3 tools/build_preview.py
 ```

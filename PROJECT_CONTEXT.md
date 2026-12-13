@@ -2,7 +2,7 @@
 
 Read this first. It's written so any AI assistant (or person) can pick up this project cold: what it is, how it's built, how it ships, what's been decided and why, and how Cait likes to work. `README.md` is the step-by-step setup and troubleshooting guide; this file is the "why" and the map.
 
-Last updated: 2026-12-08 (app version 2026.12.08-1).
+Last updated: 2026-12-13 (app version 2026.12.13-1).
 
 ---
 
@@ -20,7 +20,7 @@ Last updated: 2026-12-08 (app version 2026.12.08-1).
 - The holder **never** sees a purchase before its reveal date, and **never** sees who bought it. Other viewers see that something is bought, never by whom.
 - This is enforced in the database (row-level security + security-definer functions), not just hidden in the UI.
 
-## 2. Features (as of 2026.12.08-1)
+## 2. Features (as of 2026.12.13-1)
 
 - **Wishlist:** items or gift cards; size; colour/version, or several versions with "I'd like all of these" vs "Any one is fine"; link; price or price range; quantity; notes; favourite star. Grouped into price bands (Under $30 / $30–$99 / $100–$199 / $200+ / Gift cards). **Received** box shows revealed gifts (including partial receipts) with Clear.
 - **People:** lists you can see, "Added you" share-back prompt (Share mine / No thanks), **New** tags on wishes added since your last visit (first visit: past 7 days), **+ Add** a person (invite by email or text), **Lists you keep**.
@@ -31,6 +31,8 @@ Last updated: 2026-12-08 (app version 2026.12.08-1).
 - **Gifts tab:** everything you've bought, by person, with totals. "Needs a look" tells buyers what happened after the person changed their list: got it from you (received early, no flag), got it elsewhere (possible duplicate; never says from whom, "bought it myself" counts as elsewhere), marked received without saying who, doesn't want it anymore, removed (older removals with no reason), or got some of a quantity and you're doubling up.
 - **Settings:** profile (name, birthday, photo with drag/zoom crop), **Sharing** (everyone you're connected to, both directions: resend invite, share yours, stop sharing, hide their list, Remove = stop sharing + hide), appearance (system/light/dark), home-screen help.
 - **Sign-up:** 1) name, photo, birthday → 2) how it works → 3) add to home screen (iPhone/Android steps) → 4) share your list (shows who already added you).
+- **Sign-in (2026.12.13-1):** email + password; "New here? Make an account" (no confirmation email); "Forgot your password?" says to ask Cait for a temporary one. Anyone whose account has `user_metadata.password_set` unset/false (everyone who used emailed codes, or got a temporary password) sees **Choose a password** once before the app opens. **Change password** in Settings.
+- **Invites are texted, never emailed (2026.12.13-1):** adding a person, a co-manager, or the person a list is for opens the phone's share sheet with a kind-specific message (fallback: sms: link, then copy). The app calls `claim_invite_send` best-effort so Settings still shows "Invited".
 - **"New in Wrapped" popup** once per device after a release with notes (`WHATS_NEW` in `docs/app.js`).
 - **Auto-refresh:** open apps check `docs/version.json` and reload to new versions (never while a form is open).
 
@@ -40,9 +42,8 @@ Last updated: 2026-12-08 (app version 2026.12.08-1).
 |---|---|---|
 | Front end | Plain HTML/CSS/JS (no build step) in `docs/` | `app.js` is the whole app; supabase-js loaded from jsDelivr ESM. |
 | Hosting | GitHub Pages, deployed by the **Deploy** GitHub Action | Repo: `caitkoto/wrapped` (public). |
-| Database + auth | Supabase (free plan), project ref `xviivlqvllwwlcturyzd` | Postgres + RLS; email one-time codes (no passwords). |
-| Email | Brevo | SMTP for sign-in codes (configured in Supabase Auth); API key for invite emails. |
-| Invite emails | Supabase Edge Function `send-invite` (`supabase/functions/send-invite/index.ts`) | Deployed by hand in the Supabase dashboard; secrets `BREVO_API_KEY`, `INVITE_FROM_EMAIL`, `APP_URL`. |
+| Database + auth | Supabase (free plan), project ref `xviivlqvllwwlcturyzd` | Postgres + RLS; email + password sign-in. Confirm email, Secure password change and Require current password are OFF (Authentication › Sign In / Providers › Email). |
+| Email | None | Wrapped sends no email. Brevo (sign-in codes + invite emails) was retired in 2026.12.13-1 after the account was deleted. |
 | Photos | Supabase Storage, public bucket `avatars` (one folder per profile) | Created by migration 004. |
 | Keep-alive | `.github/workflows/keepalive.yml` | Pings the DB every 3 days so the free project doesn't pause; monthly heartbeat commit keeps schedules alive. |
 
@@ -70,7 +71,7 @@ Last updated: 2026-12-08 (app version 2026.12.08-1).
 
 Run against a local Postgres 16 (see README "For developers"):
 - `tests/test_secrecy.py <host> <port> fresh|upgrade` — privacy rules as real signed-in users (222 checks). `upgrade` loads the originally launched schema (`tests/fixtures/schema_v1_live.sql`) plus every migration, i.e. the live database's path.
-- `tests/test_api_calls.mjs` — the app's real data-layer code (extracted from `docs/app.js`) through the official supabase-js client, with requests translated to SQL; also runs `send-invite` with a fake Brevo (112 checks). `SCHEMA_MODE=upgrade` for the live path.
+- `tests/test_api_calls.mjs` — the app's real data-layer code (extracted from `docs/app.js`) through the official supabase-js client, with requests translated to SQL; includes the texted-invite `claim_invite_send` calls (110 checks). `SCHEMA_MODE=upgrade` for the live path.
 - Screens are checked with Playwright screenshots of the preview, light and dark.
 
 ## 6. Design system
@@ -88,7 +89,7 @@ Run against a local Postgres 16 (see README "For developers"):
 - **"Remove" hides the other person's list on your side** (reversible, they aren't told) rather than deleting their share to you. Revisit a true delete if Wrapped launches more widely.
 - **Managed lists:** creator + chosen co-managers; managers see purchases like any shopper; viewers inherit from managers.
 - **Linked lists over hand-off (2026.11.28-10):** the person a list is for gets holder rules automatically, rather than a per-co-manager "can see purchases" switch. A switch could be set wrong and spoil a surprise, and the person could already see the list through the keeper's list anyway. Consent both ways: the person accepts the link and approves new co-managers, so nobody can be signed up as someone's keeper without their OK. Removing a keeper is silent and cuts off people who only saw the list through them. Co-managers can't rename the person, change their photo, or clear gifts early (that would give the gift away). Data: `profiles.claim_email` + `link_state` (pending/declined) on the managed list; `list_managers.pending` / `added_by` for co-managers on a real person's list.
-- **Brevo** replaced Gmail SMTP for sign-in codes (Gmail timed out with HTTP 504 and messages never arrived).
+- **Passwords instead of emailed codes (2026.12.13-1).** Email delivery was the most fragile part of Wrapped (Gmail SMTP timed out; Brevo needed key-expiry and IP-blocking workarounds, then the account was deleted by mistake). Options weighed: Resend on Tyler's domain (works, keeps codes, needs code change for invites), passkeys (Supabase support still experimental), Google sign-in (parked risks). Chose email + password + texted invites: zero email providers. Trade-off: no reset email, so Cait sets temporary passwords by SQL (README step 4). Passkeys could be added on top once Supabase marks them stable.
 - **Invite function deployed by hand** (it rarely changes) instead of giving GitHub a Supabase access token that could manage the whole account.
 - **Removal reasons (2026.12.08-1):** the buyer is told, never the holder, because telling the holder "that's a duplicate" would reveal a purchase. Duplicate notices say "elsewhere", never who gave it (viewers never learn who bought what). Notices are in-app only for now; Cait is open to emailing buyers about suspected duplicates or "doesn't want it anymore" later. A buyer whose gift was settled can't overwrite that record by buying again (use an off-list gift).
 - **Version scheme** `YYYY.MM.DD-N`; the auto-refresh and What's new popup key off it.
@@ -100,18 +101,15 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
 | Thing | Where |
 |---|---|
 | Database password / `SUPABASE_DB_URL` | My Drive › DrivePasswordStorage; GitHub repo secret |
-| Brevo API key ("Wrapped invites", Transactional email: All, everything else None, set to never expire) | My Drive › DrivePasswordStorage; Supabase Edge Function secret `BREVO_API_KEY` |
-| Brevo SMTP key (sign-in codes) | Supabase → Authentication → SMTP settings |
 
 ## 9. Known gotchas
 
-- The Brevo API key is set to **never expire** (Brevo's default is 90 days unused). If invites ever fail with "The email service refused it", check the key still exists/is active; if not, make a new one (Transactional email: All) and replace `BREVO_API_KEY`.
-- Brevo may turn **IP blocking for API keys** back on after ~30 days → Brevo › Security › Authorized IPs › keep **API keys: Deactivated**.
 - New SQL functions need explicit grants (default privileges are revoked on this project).
 - `apply_migrations.sh` needs the **session pooler** URL; a password with symbols must be URL-encoded (use letters and numbers).
+- **Forgotten password:** run the temporary-password SQL in README step 4 (it sets `password_set: false`, so the app makes them pick their own). In the SQL Editor an `update` without `returning` prints "No rows returned" even when it worked.
+- **Don't turn Confirm email or Secure password change back on**: new accounts would wait for an email that never comes, and long-signed-in people couldn't set a password.
 - The service worker caches per version; always bump the version or phones may keep old files.
 - `.github/` files are fine to edit on GitHub; some local tools refuse to write into `.github` folders.
-- `send-invite` isn't deployed by the Deploy workflow. When `supabase/functions/send-invite/index.ts` changes, paste it into the Supabase dashboard (Edge Functions › send-invite) and deploy. Last changed in 2026.11.28-10 (link-email wording).
 
 ## 10. How Cait works
 
@@ -134,7 +132,7 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
 - True "remove" that deletes someone's share to you (see Decisions).
 - Update the GitHub Actions in `deploy.yml` to Node 24 versions (current ones run with a deprecation warning).
 - Re-check the What's new copy whenever features change.
-- **Google sign-in (parked 2026-11-28, Cait may revisit).** Feasible and free (Supabase Google provider, personal Google Cloud project, no DB changes). Open risks: iPhone home-screen app may finish a redirect sign-in in Safari instead of the app (prefer Google's in-page button + `signInWithIdToken`, test on a real iPhone); shares are keyed by email, so a Google account with a different email lands in an empty account (keep email codes as fallback); consent screen shows the supabase.co address unless a paid custom domain is added. First check whether people are actually being asked for codes often — if so, the fix may be session persistence, not OAuth.
+- **Google sign-in (parked 2026-11-28, Cait may revisit).** Feasible and free (Supabase Google provider, personal Google Cloud project, no DB changes). Open risks: iPhone home-screen app may finish a redirect sign-in in Safari instead of the app (prefer Google's in-page button + `signInWithIdToken`, test on a real iPhone); shares are keyed by email, so a Google account with a different email lands in an empty account (keep passwords as fallback); consent screen shows the supabase.co address unless a paid custom domain is added. Less pressing now that sign-in no longer depends on email.
 
 ## 12. File map
 
@@ -145,7 +143,6 @@ No secrets are in this repo except the **publishable** Supabase key in `docs/con
 | `docs/` | The app: `index.html`, `app.js`, `styles.css`, `sw.js`, `manifest.webmanifest`, `version.json`, `config.js`, `icons/`. |
 | `supabase/schema.sql` | Full current schema for a fresh install. |
 | `supabase/migrations/` | Numbered updates for the live database (applied automatically on deploy). |
-| `supabase/functions/send-invite/` | Invite-email Edge Function. |
 | `tests/` | Secrecy tests, API-call tests, Supabase stub, launch-schema fixture, preview mock backend. |
 | `tools/` | `build_preview.py`, `bump_version.py`, `apply_migrations.sh`. |
 | `.github/workflows/` | `deploy.yml` (release), `keepalive.yml` (keep the free DB awake). |

@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 
 // Bump with tools/bump_version.py on every release. Must match docs/version.json.
-const APP_VERSION = '2026.12.08-1';
+const APP_VERSION = '2026.12.13-1';
 
 // ---------------------------------------------------------------------------
 // Data layer. All secrecy is enforced in the database; this just calls it.
@@ -19,8 +19,14 @@ if (!api && configured) {
   api = {
     async session() { return ok(await sb.auth.getSession()).session; },
     onAuth(cb) { sb.auth.onAuthStateChange((_e, s) => cb(s)); },
-    async sendCode(email) { ok(await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true } })); },
-    async verifyCode(email, token) { ok(await sb.auth.verifyOtp({ email, token, type: 'email' })); },
+    async signIn(email, password) { ok(await sb.auth.signInWithPassword({ email, password })); },
+    // New account: no confirmation email (Confirm email is off in Supabase), so this signs them straight in.
+    async signUp(email, password) {
+      const d = ok(await sb.auth.signUp({ email, password, options: { data: { password_set: true } } }));
+      if (!d.session) throw new Error('Account made, but sign-in is waiting on an email check. Ask Cait to turn off Confirm email in Supabase.');
+    },
+    // Sets (or changes) your password; password_set stops the "choose a password" screen showing again.
+    async setPassword(password) { ok(await sb.auth.updateUser({ password, data: { password_set: true } })); },
     async signOut() { await sb.auth.signOut(); },
     async rpc(fn, args) { return ok(await sb.rpc(fn, args)); },
     async myProfile(uid) { return ok(await sb.from('profiles').select('*').eq('id', uid).single()); },
@@ -38,16 +44,6 @@ if (!api && configured) {
       }
       ok(await sb.rpc('set_avatar', { p_profile: profileId, p_url: url }));
       return url;
-    },
-    // Emails an invite through the send-invite Edge Function (kind: 'share' | 'manager' | 'handoff').
-    async sendInvite(email, kind = 'share', list = null) {
-      const { data, error } = await sb.functions.invoke('send-invite', { body: { email, kind, list } });
-      if (error) {
-        let m = error.message;
-        try { const j = await error.context.json(); m = j.error || m; } catch { /* keep generic message */ }
-        throw new Error(m);
-      }
-      return data;
     },
     async removeShare(uid, email) { ok(await sb.from('shares').delete().eq('owner_id', uid).eq('viewer_email', email)); },
   };
@@ -252,7 +248,7 @@ const GUIDE = [
   ['sky', 'tap', 'Their lists', 'Tap something on someone’s list to mark it bought. They never see that it’s been bought, or by whom.'],
   ['lilac', 'cal', 'Reveal dates', 'Pick when a gift is revealed — after Christmas, after their birthday, or any date. Then it shows up on their list as received.'],
   ['butter', 'card', 'Off-list gifts & gift cards', 'Got them something that isn’t on their list? Record it so no one doubles up. Gift cards can come from more than one person.'],
-  ['sage', 'family', 'People', 'People shows the wishlists you can see. Choose who sees yours in Settings — they get an invite by email or text, and you can share back in one tap.'],
+  ['sage', 'family', 'People', 'People shows the wishlists you can see. Choose who sees yours in Settings — you text them an invite, and you can share back in one tap.'],
   ['peach', 'mine', 'Lists for someone else', 'Keep a wishlist for a child, or anyone who won’t use the app. Everyone who can see your list can see theirs, and you can hand it over to them later.'],
 ];
 const GUIDE_ICONS = {
@@ -460,43 +456,102 @@ function renderNotConfigured() {
     <p class="muted">Open <code>config.js</code> and paste in your Supabase URL and key (README, step 3).</p></div>`;
 }
 
-function renderLogin() {
+const HELPER = CONFIG.HELPER_NAME || 'Cait';   // who resets forgotten passwords
+const authError = (e, mode) => {
+  const m = errMsg(e);
+  if (/invalid login credentials/i.test(m)) return `That email and password don't match. First time here? Tap “New here? Make an account”.`;
+  if (/already registered|already exists/i.test(m)) return `There's already an account for that email — sign in instead. Never set a password? Ask ${HELPER} for a temporary one.`;
+  if (/password should be|at least/i.test(m) && mode !== 'in') return 'Use at least 8 characters';
+  return m;
+};
+const passwordRules = (pw, again) => {
+  if (pw.length < 8) throw new Error('Use at least 8 characters');
+  if (again !== undefined && pw !== again) throw new Error("The two passwords don't match");
+};
+
+function renderLogin(mode = 'in') {
+  const isNew = mode === 'new';
   $app.innerHTML = `
     <div class="center-card">
       <img class="app-icon" src="${APP_ICON}" alt="">
       <h1>${esc(CONFIG.APP_NAME)}</h1>
       <p class="tagline">Wishlists for the people you love. Surprises stay surprises.</p>
-      <form id="email-form">
+      <form id="auth-form">
+        ${isNew ? '<h2 class="auth-h">Make your account</h2><p class="hint" style="margin-top:0">Use the email the person who invited you added.</p>' : ''}
         <label><span class="lbl">Email</span><input type="email" name="email" autocomplete="email" inputmode="email" required></label>
-        <button class="btn primary big block" type="submit">Send me a code</button>
-        <p class="hint">No password — we'll email you a sign-in code.</p>
-      </form>
-      <form id="code-form" hidden>
-        <p>We sent a code to <strong id="sent-to"></strong>. It can take a minute — check spam too.</p>
-        <label><span class="lbl">Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" required></label>
-        <button class="btn primary big block" type="submit">Sign in</button>
-        <button class="btn link block" type="button" id="back">Use a different email</button>
+        <label><span class="lbl">${isNew ? 'Choose a password' : 'Password'}</span><input type="password" name="password" autocomplete="${isNew ? 'new-password' : 'current-password'}" required minlength="${isNew ? 8 : 1}"></label>
+        ${isNew ? '<label><span class="lbl">Type it again</span><input type="password" name="again" autocomplete="new-password" required></label><p class="hint" style="margin-top:-6px">At least 8 characters.</p>' : ''}
+        <button class="btn primary big block" type="submit">${isNew ? 'Make account' : 'Sign in'}</button>
+        ${isNew
+          ? '<button class="btn link block" type="button" data-mode="in">Already have an account? Sign in</button>'
+          : `<button class="btn link block" type="button" data-mode="new">New here? Make an account</button>
+             <button class="btn link block" type="button" data-forgot>Forgot your password?</button>
+             <p class="hint" id="forgot" hidden>Ask ${esc(HELPER)} to set a temporary password for you. You'll choose your own right after you sign in.</p>`}
       </form>
     </div>`;
-  const ef = $app.querySelector('#email-form');
-  const cf = $app.querySelector('#code-form');
-  let email = '';
-  ef.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    email = new FormData(ef).get('email').trim().toLowerCase();
-    if (!email.includes('@')) return toast('Enter your email', true);
-    ef.querySelector('button').disabled = true;
-    const ok = await guard(() => api.sendCode(email));
-    ef.querySelector('button').disabled = false;
-    if (ok) { ef.hidden = true; cf.hidden = false; cf.querySelector('#sent-to').textContent = email; }
+  const f = $app.querySelector('#auth-form');
+  f.addEventListener('click', (e) => {
+    const m = e.target.closest('[data-mode]');
+    if (m) { const em = f.elements.email.value; renderLogin(m.dataset.mode); $app.querySelector('#auth-form').elements.email.value = em; return; }
+    if (e.target.closest('[data-forgot]')) f.querySelector('#forgot').hidden = false;
   });
-  cf.addEventListener('submit', async (e) => {
+  f.addEventListener('submit', async (e) => {
     e.preventDefault();
-    cf.querySelector('button').disabled = true;
-    await guard(() => api.verifyCode(email, new FormData(cf).get('code').trim()));
-    cf.querySelector('button').disabled = false;
+    const fd = new FormData(f);
+    const email = fd.get('email').trim().toLowerCase();
+    const pw = fd.get('password');
+    const btn = f.querySelector('[type=submit]');
+    btn.disabled = true;
+    try {
+      if (!email.includes('@')) throw new Error('Enter your email');
+      if (isNew) { passwordRules(pw, fd.get('again')); await api.signUp(email, pw); }
+      else { if (!pw) throw new Error('Enter your password'); await api.signIn(email, pw); }
+    } catch (err) { toast(authError(err, mode), true); }
+    btn.disabled = false;
   });
-  cf.querySelector('#back').addEventListener('click', () => { cf.hidden = true; ef.hidden = false; });
+}
+
+// Everyone who signed in with emailed codes (or with a temporary password) picks their own password once.
+const needsPassword = (session) => !session.user.user_metadata?.password_set;
+function renderSetPassword() {
+  $app.innerHTML = `
+    <div class="center-card">
+      <img class="app-icon" src="${APP_ICON}" alt="">
+      <h1>Choose a password</h1>
+      <p class="tagline">${esc(CONFIG.APP_NAME)} doesn't email sign-in codes anymore. Pick a password and you'll use it from now on.</p>
+      <form id="pw-form">
+        <label><span class="lbl">Your email</span><input type="email" name="username" autocomplete="username" value="${esc(state.session.user.email || '')}" readonly></label>
+        <label><span class="lbl">New password</span><input type="password" name="password" autocomplete="new-password" required minlength="8"></label>
+        <label><span class="lbl">Type it again</span><input type="password" name="again" autocomplete="new-password" required></label>
+        <p class="hint" style="margin-top:-6px">At least 8 characters. Your phone can save it for you.</p>
+        <button class="btn primary big block" type="submit">Save password</button>
+        <button class="btn link block" type="button" data-out>Sign out</button>
+      </form>
+    </div>`;
+  const f = $app.querySelector('#pw-form');
+  f.querySelector('[data-out]').addEventListener('click', () => api.signOut());
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(f);
+    const btn = f.querySelector('[type=submit]');
+    btn.disabled = true;
+    // On success the auth listener reopens the app with the updated account.
+    if (await guard(async () => { passwordRules(fd.get('password'), fd.get('again')); await api.setPassword(fd.get('password')); }, 'Password saved')) return;
+    btn.disabled = false;
+  });
+}
+
+function openChangePassword() {
+  openSheet('Change password', `
+    <input type="email" name="username" autocomplete="username" value="${esc(state.profile.email || '')}" style="display:none">
+    <label><span class="lbl">New password</span><input type="password" name="password" autocomplete="new-password" required minlength="8"></label>
+    <label><span class="lbl">Type it again</span><input type="password" name="again" autocomplete="new-password" required></label>
+    <p class="hint">At least 8 characters.</p>`,
+  'Save password', async (fd) => {
+    passwordRules(fd.get('password'), fd.get('again'));
+    await api.setPassword(fd.get('password'));
+    toast('Password changed');
+  });
 }
 
 function birthdayFields(p) {
@@ -649,7 +704,7 @@ async function renderOnboarding(step = 1) {
             <button class="btn" type="submit">Add</button>
           </form>
           <div class="chips">${extra.map((e, i) => `<span class="chip">${esc(e)}<button type="button" data-rm="${i}" aria-label="Remove ${esc(e)}">✕</button></span>`).join('')}</div>
-          <p class="hint">We'll email them an invite. You can add people, or text them an invite, any time from People.</p>
+          <p class="hint">Next you can text them an invite. You can add more people any time from Settings.</p>
         </div>
         <div class="foot">
           <button class="btn primary big block" data-done>Share and add my first wish</button>
@@ -673,11 +728,13 @@ async function renderOnboarding(step = 1) {
         const back = [...$app.querySelectorAll('input[name=back]:checked')].map((x) => x.value);
         const pending = $app.querySelector('#add input').value.trim().toLowerCase();
         const all = [...new Set([...back, ...extra, ...(pending.includes('@') && pending !== state.profile.email ? [pending] : [])])];
+        const fresh = [];
         for (const em of all) {
           try { await api.addShare(em); } catch { continue; /* already shared */ }
-          if (!back.includes(em)) await trySendInvite(em); // people already sharing with you are on the app
+          if (!back.includes(em)) fresh.push(em); // people already sharing with you are on the app
         }
         if (all.length) toast(`Shared with ${all.length} ${all.length === 1 ? 'person' : 'people'}`);
+        if (fresh.length) await textInvite(fresh.length === 1 ? fresh[0] : '');
         finish(true);
       }
     };
@@ -697,6 +754,10 @@ async function renderOnboarding(step = 1) {
 // (newest first) whenever a release has something people should know about.
 // ---------------------------------------------------------------------------
 const WHATS_NEW = [
+  { version: '2026.12.13-1', title: 'New in Wrapped', items: [
+    ['sky', 'spark', 'Sign in with a password', 'No more waiting for a code in your email. Sign in with your email and a password, and your phone can remember it. Change it any time in Settings.'],
+    ['sage', 'family', 'Invites by text', 'When you add someone, Wrapped opens a text with the invite ready to send.'],
+  ] },
   { version: '2026.12.08-1', title: 'New in Wrapped', items: [
     ['rose', 'mine', 'Got it, or changed your mind?', 'When you remove a wish, say whether you got it or just don’t want it anymore. If you got it, you can say who it was from. Whoever bought it gets a heads-up if theirs might be a duplicate. You still never see what’s been bought.'],
   ] },
@@ -1106,37 +1167,36 @@ async function renderMine(el) {
 async function loadPeople() { state.people = await api.rpc('shared_with_me'); return state.people; }
 const bdayText = (p) => (p.birthday_month && p.birthday_day ? `Birthday ${MONTHS[p.birthday_month - 1].slice(0, 3)} ${p.birthday_day}` : '');
 const appUrl = () => location.href.split('#')[0].split('?')[0];
-const inviteMessage = (email = '') => `I added you on ${CONFIG.APP_NAME}, a wishlist app: ${appUrl()}\nSign in with ${email || 'your email'} (it sends you a code) and you'll see my list under People. You can share yours back from Settings.`;
-async function copyInvite() {
-  try { await navigator.clipboard.writeText(inviteMessage()); toast('Invite copied — paste it in a text'); } catch { showText('Copy this message', inviteMessage()); }
-}
-const newPill = (n) => (n ? `<span class="new-pill">${n === true ? 'New' : `${n} new`}</span>` : '');
-
-// Email an invite; never blocks the add itself if the email can't go out.
-async function trySendInvite(email, kind = 'share', list = null) {
-  if (!api.sendInvite) return false;
-  try { await api.sendInvite(email, kind, list); return true; } catch (e) { toast(`Added, but the invite email didn't send: ${errMsg(e)}. You can copy an invite message instead.`, true); return null; }
-}
+// Invites go out as a text from your own phone (Wrapped doesn't send email).
+// kind: 'share' (you shared your list) | 'manager' (helping keep someone's list) | 'handoff' (a list you made for them).
+const signInLine = (email) => `Sign in with ${email || 'your email'}. The first time, tap “New here? Make an account” and choose a password.`;
+const inviteMessage = (email = '', kind = 'share', listName = '') => {
+  const url = appUrl();
+  if (kind === 'manager') return `I added you as a co-manager of ${listName}'s wishlist on ${CONFIG.APP_NAME}, so you can add and edit wishes too: ${url}\n${signInLine(email)}`;
+  if (kind === 'handoff') return `I've been keeping a wishlist for you on ${CONFIG.APP_NAME} and would love to make it yours: ${url}\n${signInLine(email)} You'll be asked to accept it — everything on it comes with you, and gifts stay a surprise.`;
+  return `I added you on ${CONFIG.APP_NAME}, a wishlist app: ${url}\n${signInLine(email)} You'll see my list under People, and can share yours back from Settings.`;
+};
+// Marks them as invited (shown in Settings). Best effort: never blocks the text itself.
+const noteInvited = (email, kind, list) => { if (email) api.rpc('claim_invite_send', { p_email: email, p_kind: kind, p_list: list }).catch(() => {}); };
 
 // Text an invite: the phone's share sheet (Messages, WhatsApp…), else a new text, else copy.
-async function textInvite(email = '') {
-  const text = inviteMessage(email);
+async function textInvite(email = '', kind = 'share', list = null, listName = '') {
+  const text = inviteMessage(email, kind, listName);
+  noteInvited(email, kind, list);
   if (navigator.share) {
     try { await navigator.share({ text }); return true; } catch (e) { if (e?.name === 'AbortError') return false; }
   }
   if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) { location.href = `sms:?&body=${encodeURIComponent(text)}`; return true; }
-  await copyInvite();
+  try { await navigator.clipboard.writeText(text); toast('Invite copied — paste it in a text'); } catch { showText('Copy this message', text); }
   return true;
 }
 const INVITE_HOW = (name = 'how') => `
-  <div class="lbl">Send them an invite</div>
+  <div class="lbl">Text them an invite?</div>
   <div class="seg" role="radiogroup" style="margin-bottom:6px">
-    <label><input type="radio" name="${name}" value="email" checked>Email</label>
-    <label><input type="radio" name="${name}" value="text">Text</label>
+    <label><input type="radio" name="${name}" value="text" checked>Yes, now</label>
     <label><input type="radio" name="${name}" value="none">Not now</label>
   </div>`;
 async function sendInviteBy(how, email) {
-  if (how === 'email') { const ok = await trySendInvite(email); if (ok !== null) toast(ok ? 'Added — invite emailed' : 'Added'); return; }
   toast('Added');
   if (how === 'text') await textInvite(email);
 }
@@ -1195,7 +1255,7 @@ function openConnection(c) {
       <div>${c.kept ? '' : `<div class="muted small">${esc(c.email)}</div>`}<div class="small">${esc(connStatus(c))}</div></div></div>
     <div class="conn-acts">
       ${c.iShare || c.kept || c.keeps ? '' : `<button type="button" class="btn primary block" data-sharemine>Share my wishlist with ${first}</button>`}
-      ${c.iShare && !c.joined ? `<div class="split-btns"><button type="button" class="btn" data-reemail>Email invite again</button><button type="button" class="btn" data-retext>Text an invite</button></div>` : ''}
+      ${c.iShare && !c.joined ? `<button type="button" class="btn block" data-retext>Text an invite</button>` : ''}
       ${c.theyShare ? (c.hidden
         ? `<button type="button" class="btn block" data-unhide>Show ${first}’s list in People again</button>`
         : `<button type="button" class="btn block" data-hide>Hide ${first}’s list from People</button>`) : ''}
@@ -1212,7 +1272,6 @@ function openConnection(c) {
   const done = (msg) => { form.closest('.sheet-wrap').remove(); toast(msg); route(); };
   form.addEventListener('click', async (e) => {
     if (e.target.closest('[data-sharemine]') && await guard(() => api.addShare(c.email))) done(`${firstName({ display_name: who })} can see your wishlist now`);
-    if (e.target.closest('[data-reemail]') && await trySendInvite(c.email)) toast('Invite emailed');
     if (e.target.closest('[data-retext]')) textInvite(c.email);
     if (e.target.closest('[data-stopkeeper]') && await askConfirm(`Remove ${who}? ${who} won't be able to edit your list or see what's been bought from it.`, 'Remove', true)
       && await guard(() => api.rpc('remove_manager', { p_list: state.session.user.id, p_email: c.email }))) done(`${firstName({ display_name: who })} no longer helps keep your list`);
@@ -1274,7 +1333,7 @@ async function openNewManaged() {
       try { r = await api.rpc('link_list', { p_list: id, p_email: email }); }
       catch (e) { toast(`${first}'s list is ready, but asking them didn't work: ${errMsg(e)}. Try again from Manage.`, true); }
       if (r === 'asked') toast(`${first}'s list is ready. They'll be asked to accept it on their Wishlist.`);
-      else if (r === 'invited') { const sent = await trySendInvite(email, 'handoff', id); if (sent !== null) toast(sent ? `${first}'s list is ready. We emailed them an invite.` : `${first}'s list is ready`); }
+      else if (r === 'invited') { toast(`${first}'s list is ready. Text them so they can accept it.`); await textInvite(email, 'handoff', id); }
     } else toast(`${first}'s list is ready — add their first wish`);
     await loadPeople();
     location.hash = `#/family/${id}`;
@@ -1345,15 +1404,15 @@ async function openPickManager(info, done) {
       <label class="pick person-pick"><input type="radio" name="mgr" value="${esc(c.email)}">
         ${avatar({ display_name: c.name, email: c.email, avatar_url: c.avatar_url }, c.email, 'sm')}<span>${esc(c.name || c.email)}</span><span class="when">${c.joined ? '' : 'Not signed in yet'}</span></label>`).join('')}</div>`
       : '<p class="hint">There’s no one to pick yet.</p>'}
-    <p class="hint">Not listed? Add them as a person first — they'll get an invite.</p>
+    <p class="hint">Not listed? Add them as a person first, then text them an invite.</p>
     <button type="button" class="btn block" data-newperson>+ Add someone new</button>`,
   options.length ? 'Add co-manager' : 'Close', async (fd) => {
     const em = fd.get('mgr');
     if (!em) { if (options.length) throw new Error('Pick someone'); return; }
     await api.rpc('add_manager', { p_list: info.list_id, p_email: em });
     if (info.linked_email) { toast(`Asked ${firstName(info)} to approve`); done(); return; }
-    const sent = await trySendInvite(em, 'manager', info.list_id);
-    if (sent !== null) toast(sent ? 'Co-manager added — they’ve been emailed' : 'Co-manager added');
+    toast('Co-manager added');
+    await textInvite(em, 'manager', info.list_id, info.display_name);
     done();
   });
   form.addEventListener('click', (e) => {
@@ -1387,7 +1446,7 @@ async function openManage(person) {
       <div class="lbl" style="margin-top:14px">Who's this list for?</div>
       ${info.link_state === 'pending' ? `
         <p class="hint" style="margin-top:0">Waiting for <strong>${esc(info.for_email)}</strong> to accept. Until then, nothing changes for you, and ${name} can't see this list or what's been bought from it.</p>
-        <div class="split-btns"><button type="button" class="btn" data-resendlink>Email again</button><button type="button" class="btn" data-cancellink>Cancel request</button></div>`
+        <div class="split-btns"><button type="button" class="btn" data-resendlink>Text them again</button><button type="button" class="btn" data-cancellink>Cancel request</button></div>`
       : info.link_state === 'declined' ? `
         <p class="hint" style="margin-top:0">${name} said no thanks. The list stays with you, and ${name} (<strong>${esc(info.for_email)}</strong>) still can't see it or what's been bought from it.</p>
         <div class="split-btns"><button type="button" class="btn" data-relink>Ask again</button><button type="button" class="btn" data-cancellink>Forget the email</button></div>`
@@ -1419,10 +1478,10 @@ async function openManage(person) {
       let result;
       if (!(await guard(async () => { result = await api.rpc('link_list', { p_list: info.list_id, p_email: em }); }))) return;
       if (result === 'asked') toast(`Asked. ${firstName(info)} will see it on their Wishlist.`);
-      else { const sent = await trySendInvite(em, 'handoff', info.list_id); if (sent !== null) toast(sent ? 'Invite sent. They can accept once they sign in.' : 'Set. They can accept once they sign in.'); }
+      else { toast('Set. They can accept once they sign in.'); await textInvite(em, 'handoff', info.list_id); }
       reopen();
     }
-    if (e.target.closest('[data-resendlink]') && await trySendInvite(info.for_email, 'handoff', info.list_id)) toast('Invite sent');
+    if (e.target.closest('[data-resendlink]')) textInvite(info.for_email, 'handoff', info.list_id);
     if (e.target.closest('[data-relink]') && await guard(() => api.rpc('link_list', { p_list: info.list_id, p_email: info.for_email }), `Asked ${firstName(info)} again`)) reopen();
     if (e.target.closest('[data-cancellink]') && await askConfirm(`Cancel? ${firstName(info)} will be able to see this list again, including what's been bought from it, if they can see your list.`, 'Cancel request', true)
       && await guard(() => api.rpc('link_list', { p_list: info.list_id, p_email: '' }), 'Cancelled')) reopen();
@@ -1806,6 +1865,11 @@ async function renderSettings(el) {
       <p class="small muted" style="margin:0"><strong>iPhone:</strong> in Safari, tap Share → <em>Add to Home Screen</em>.<br>
       <strong>Android:</strong> in Chrome, tap ⋮ → <em>Add to Home screen</em>.</p>
     </section>
+    <section class="panel pad">
+      <h2>Password</h2>
+      <p class="small muted" style="margin:0 0 10px">You sign in with ${esc(p.email)} and your password.</p>
+      <button class="btn block" data-changepw>Change password</button>
+    </section>
     <button class="btn block" data-signout>Sign out</button>`;
 
   wirePhoto(el, state.session.user.id, (url) => { p.avatar_url = url; route(); });
@@ -1827,6 +1891,7 @@ async function renderSettings(el) {
     if (sm) { sm.disabled = true; if (await guard(() => api.addShare(sm.dataset.sharemine), 'Shared — they can see your wishlist now')) route(); else sm.disabled = false; return; }
     const cn = e.target.closest('[data-conn]');
     if (cn) return openConnection(conns.find((c) => c.email === cn.dataset.conn));
+    if (e.target.closest('[data-changepw]')) return openChangePassword();
     if (e.target.closest('[data-signout]') && await askConfirm('Sign out?', 'Sign out')) await api.signOut();
   };
 }
@@ -1849,6 +1914,7 @@ async function onSession(session) {
   state.session = session;
   if (!session) { state.profile = null; state.people = []; return renderLogin(); }
   if (was === session.user.id && (document.getElementById('view') || state.loading)) return; // token refresh / duplicate event
+  if (needsPassword(session)) return renderSetPassword();
   state.loading = true;
   state.people = [];
   try { state.profile = await api.myProfile(session.user.id); } catch (e) { return toast(errMsg(e), true); } finally { state.loading = false; }

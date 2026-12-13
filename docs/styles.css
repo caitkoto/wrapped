@@ -421,3 +421,4 @@ img.av { object-fit: cover; background: var(--surface2); border: 1px solid var(-
 .req-acts { display: flex; gap: 8px; margin-left: auto; margin-top: 8px; }
 .keep-note { align-items: flex-start; }
 .keep-note .btn { flex: none; }
+.center-card .auth-h { font-size: 22px; line-height: 28px; margin: 0 0 6px; }
