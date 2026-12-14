@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 
 // Bump with tools/bump_version.py on every release. Must match docs/version.json.
-const APP_VERSION = '2026.12.13-1';
+const APP_VERSION = '2026.12.13-2';
 
 // ---------------------------------------------------------------------------
 // Data layer. All secrecy is enforced in the database; this just calls it.
@@ -1167,6 +1167,8 @@ async function renderMine(el) {
 async function loadPeople() { state.people = await api.rpc('shared_with_me'); return state.people; }
 const bdayText = (p) => (p.birthday_month && p.birthday_day ? `Birthday ${MONTHS[p.birthday_month - 1].slice(0, 3)} ${p.birthday_day}` : '');
 const appUrl = () => location.href.split('#')[0].split('?')[0];
+const newPill = (n) => (n ? `<span class="new-pill">${n === true ? 'New' : `${n} new`}</span>` : '');
+
 // Invites go out as a text from your own phone (Wrapped doesn't send email).
 // kind: 'share' (you shared your list) | 'manager' (helping keep someone's list) | 'handoff' (a list you made for them).
 const signInLine = (email) => `Sign in with ${email || 'your email'}. The first time, tap “New here? Make an account” and choose a password.`;

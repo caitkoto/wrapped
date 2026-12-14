@@ -237,6 +237,7 @@ For every update, in this order:
 | 2026.11.28-11 | Create a list for someone by picking them from your People (asks them to accept right away); optional email for people not on the app; list page shows "Waiting for … to accept" | none |
 | 2026.12.08-1 | Removing a wish asks why: "I got it" (optionally who from, and how many) or "I don't want it anymore". Buyers get a heads-up in Gifts: received early, possible duplicate (never says who gave it), marked received, or no longer wanted. A partial "got it" lowers the quantity | `007_removal_reasons.sql` |
 | 2026.12.13-1 | Password sign-in replaces emailed codes (signed-in people choose a password once); Change password in Settings; invites are texted, never emailed; `send-invite` function removed | none — Supabase settings in step 4 |
+| 2026.12.13-2 | Fix: People page failed to load ("Can't find variable: newPill") after 2026.12.13-1 | none |
 
 ## What's new popup
 
